@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { COLORES_ESCENARIO_PALETTE } from '@/hooks/useSesionesData'
+import { coverUpdateAfectoFilas } from '@/lib/coverUpload'
 
 export type CreateEventoWorkspaceInput = {
   nombre: string
@@ -98,11 +99,13 @@ export async function createEventoWorkspace(
 
     if (input.coverFile) {
       coverUrl = await uploadCover(eventoId, input.coverFile)
-      const { error: coverError } = await supabase
+      const coverResult = await supabase
         .from('eventos')
         .update({ cover_url: coverUrl })
         .eq('id', eventoId)
-      if (coverError) throw new Error(coverError.message)
+        .select('id')
+      const check = coverUpdateAfectoFilas(coverResult)
+      if (!check.ok) throw new Error(check.message)
     }
 
     const escenarios = input.escenarios

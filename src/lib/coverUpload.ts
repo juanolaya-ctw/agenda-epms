@@ -19,3 +19,29 @@ export function validarCoverFile(file: File): string | null {
   }
   return null
 }
+
+/**
+ * Interpreta el resultado de un `.update(...).select(...)` de cover.
+ * Con RLS, un update bloqueado puede venir sin `error` y con 0 filas.
+ */
+export function coverUpdateAfectoFilas(result: {
+  data: unknown
+  error: { message: string } | null
+}): { ok: true } | { ok: false; message: string } {
+  if (result.error) {
+    return { ok: false, message: result.error.message }
+  }
+  const rows = Array.isArray(result.data)
+    ? result.data
+    : result.data
+      ? [result.data]
+      : []
+  if (rows.length === 0) {
+    return {
+      ok: false,
+      message:
+        'No se pudo actualizar el cover (sin permiso o evento inexistente)',
+    }
+  }
+  return { ok: true }
+}

@@ -95,6 +95,7 @@ export function Navbar() {
   const initials = usuario ? iniciales(usuario.nombre) : 'EP'
   const areaName = usuario?.area ?? 'EPMS'
   const isAdmin = usuario?.rol === 'admin'
+  const esAgenda = usuario?.area === 'Agenda'
 
   const currentView = ((): ViewRole | undefined => {
     const match = location.pathname.match(
@@ -252,17 +253,19 @@ export function Navbar() {
           </div>
 
           <div className="border-t border-border p-1">
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-              onClick={() => {
-                setSwitcherOpen(false)
-                navigate('/home', { state: { openCreate: true } })
-              }}
-            >
-              <Plus className="size-4 text-muted-foreground" />
-              Crear Evento Workspace
-            </button>
+            {esAgenda && (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                onClick={() => {
+                  setSwitcherOpen(false)
+                  navigate('/home', { state: { openCreate: true } })
+                }}
+              >
+                <Plus className="size-4 text-muted-foreground" />
+                Crear Evento Workspace
+              </button>
+            )}
             <button
               type="button"
               className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted"

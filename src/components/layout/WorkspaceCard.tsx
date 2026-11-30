@@ -4,7 +4,11 @@ import { Image as ImageIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { useWorkspace, type Workspace } from '@/contexts/WorkspaceContext'
-import { COVER_ACCEPT, validarCoverFile } from '@/lib/coverUpload'
+import {
+  COVER_ACCEPT,
+  coverUpdateAfectoFilas,
+  validarCoverFile,
+} from '@/lib/coverUpload'
 import { isUuid } from '@/lib/isUuid'
 import { areaToRoute, workspaceHomePath } from '@/lib/workspaceRoutes'
 import { supabase } from '@/lib/supabase'
@@ -30,6 +34,7 @@ export function WorkspaceCard({ workspace }: WorkspaceCardProps) {
   const { usuario } = useAuth()
   const { workspace: active, setWorkspace, updateWorkspace } = useWorkspace()
   const isActive = active?.id === workspace.id
+  const esAgenda = usuario?.area === 'Agenda'
 
   const [coverUrl, setCoverUrl] = useState<string | undefined>(
     workspace.coverUrl,
@@ -92,11 +97,13 @@ export function WorkspaceCard({ workspace }: WorkspaceCardProps) {
         .from('speaker-fotos')
         .getPublicUrl(filename)
 
-      const { error } = await supabase
+      const updateResult = await supabase
         .from('eventos')
         .update({ cover_url: data.publicUrl })
         .eq('id', workspace.id)
-      if (error) throw new Error(error.message)
+        .select('id')
+      const check = coverUpdateAfectoFilas(updateResult)
+      if (!check.ok) throw new Error(check.message)
       setCoverUrl(data.publicUrl)
       updateWorkspace(workspace.id, { coverUrl: data.publicUrl })
       toast.success('Cover actualizado')
@@ -131,25 +138,29 @@ export function WorkspaceCard({ workspace }: WorkspaceCardProps) {
           </span>
         )}
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={COVER_ACCEPT}
-          className="hidden"
-          onChange={onFileChange}
-        />
-        <button
-          type="button"
-          disabled={subiendo}
-          onClick={(e) => {
-            e.stopPropagation()
-            fileInputRef.current?.click()
-          }}
-          className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-60"
-        >
-          <ImageIcon className="size-3.5" />
-          {subiendo ? 'Subiendo…' : 'Cambiar cover'}
-        </button>
+        {esAgenda && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={COVER_ACCEPT}
+              className="hidden"
+              onChange={onFileChange}
+            />
+            <button
+              type="button"
+              disabled={subiendo}
+              onClick={(e) => {
+                e.stopPropagation()
+                fileInputRef.current?.click()
+              }}
+              className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-60"
+            >
+              <ImageIcon className="size-3.5" />
+              {subiendo ? 'Subiendo…' : 'Cambiar cover'}
+            </button>
+          </>
+        )}
       </div>
       <div className="space-y-2 p-4">
         <p className="font-semibold">{workspace.nombre}</p>

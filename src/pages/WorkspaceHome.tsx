@@ -23,14 +23,15 @@ export function WorkspaceHome() {
   const { usuario } = useAuth()
   const { workspaces, addWorkspace, setWorkspace } = useWorkspace()
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const esAgenda = usuario?.area === 'Agenda'
 
   useEffect(() => {
     const state = location.state as { openCreate?: boolean } | null
     if (state?.openCreate) {
-      setShowCreateModal(true)
+      if (esAgenda) setShowCreateModal(true)
       navigate(location.pathname, { replace: true, state: {} })
     }
-  }, [location.pathname, location.state, navigate])
+  }, [esAgenda, location.pathname, location.state, navigate])
 
   const saludo = `Hola, ${primerNombre(usuario?.nombre ?? '')}.`
 
@@ -45,20 +46,23 @@ export function WorkspaceHome() {
               {saludo}
             </h1>
             <p className="mt-1 font-light text-muted-foreground">
-              Elige un evento para entrar a su programación, o crea un
-              workspace nuevo.
+              {esAgenda
+                ? 'Elige un evento para entrar a su programación, o crea un workspace nuevo.'
+                : 'Elige un evento para entrar a su programación.'}
             </p>
           </div>
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => navigate('/crm')}>
               Directorio de speakers
             </Button>
-            <Button
-              variant="default"
-              onClick={() => setShowCreateModal(true)}
-            >
-              + Crear Evento Workspace
-            </Button>
+            {esAgenda && (
+              <Button
+                variant="default"
+                onClick={() => setShowCreateModal(true)}
+              >
+                + Crear Evento Workspace
+              </Button>
+            )}
           </div>
         </div>
 
@@ -91,20 +95,22 @@ export function WorkspaceHome() {
             <WorkspaceCard key={ws.id} workspace={ws} />
           ))}
 
-          <button
-            type="button"
-            className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-border transition-colors hover:border-secondary"
-            onClick={() => setShowCreateModal(true)}
-          >
-            <Plus className="mb-2 text-muted-foreground" size={24} />
-            <p className="text-sm font-light text-muted-foreground">
-              Crear Evento Workspace
-            </p>
-          </button>
+          {esAgenda && (
+            <button
+              type="button"
+              className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-border transition-colors hover:border-secondary"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus className="mb-2 text-muted-foreground" size={24} />
+              <p className="text-sm font-light text-muted-foreground">
+                Crear Evento Workspace
+              </p>
+            </button>
+          )}
         </div>
       </main>
 
-      {showCreateModal && (
+      {esAgenda && showCreateModal && (
         <CreateWorkspaceModal
           onClose={() => setShowCreateModal(false)}
           onCreate={async (payload) => {
