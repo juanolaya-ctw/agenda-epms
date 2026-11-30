@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -52,18 +52,24 @@ import {
 import { EliminarSpeakerDialog } from '@/pages/workspace/agenda/speakers/EliminarSpeakerDialog'
 import { downloadSpeakersCsv } from '@/pages/workspace/agenda/speakers/exportSpeakersCsv'
 import { ImportSpeakersDialog } from '@/pages/workspace/agenda/speakers/ImportSpeakersDialog'
+import {
+  cargarInsumosProcedenciaListado,
+  contarColaRevisionesGlobal,
+  origenesFichaPorSpeaker,
+} from '@/hooks/useProcedenciaData'
+import type { OrigenFichaLabel } from '@/lib/procedencia'
 import { CrmRevisionesTally } from '@/pages/CrmRevisionesTally'
 import { SpeakerPerfilDialog } from '@/pages/workspace/agenda/speakers/SpeakerPerfilDialog'
 import { FuenteBadge, iniciales } from '@/pages/workspace/agenda/speakers/speakerUtils'
 import {
   FUENTES_SPEAKER,
+  ORIGEN_FICHA_FILTRO,
   getValSpeaker,
   opcionesUnicas,
 } from '@/pages/workspace/agenda/speakers/speakerFiltros'
 
-// Foto, Nombre, Cargo, Empresa, País, Email, Teléfono, LinkedIn, Ciudad,
-// Tipo Doc., Núm. Doc., Email secundario, Sesiones, Fuente, Eventos, Acciones
-const COLS = 16
+// Foto … Sesiones, Fuente, Origen de ficha, Eventos, Acciones
+const COLS = 17
 
 type CampoTexto = Extract<
   keyof SpeakerEditable,
@@ -235,6 +241,57 @@ export function CrmGlobal() {
   const [speakerAEliminar, setSpeakerAEliminar] = useState<Speaker | null>(null)
   const [filtros, setFiltros] = useState<FiltroActivo[]>([])
   const [importOpen, setImportOpen] = useState(false)
+  const [origenFichaMap, setOrigenFichaMap] = useState<
+    Record<string, OrigenFichaLabel | null>
+  >({})
+  const [colaRevisionesN, setColaRevisionesN] = useState(0)
+
+  useEffect(() => {
+    if (loading || speakers.length === 0) {
+      setOrigenFichaMap({})
+      return
+    }
+    let cancelled = false
+    void cargarInsumosProcedenciaListado(speakers.map((s) => s.id))
+      .then((insumos) => {
+        if (cancelled) return
+        setOrigenFichaMap(
+          origenesFichaPorSpeaker({
+            speakers,
+            cambios: insumos.cambios,
+            envios: insumos.envios,
+            modo: 'crm',
+          }),
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setOrigenFichaMap({})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [speakers, loading])
+
+  useEffect(() => {
+    if (!esAgenda) {
+      setColaRevisionesN(0)
+      return
+    }
+    let cancelled = false
+    void contarColaRevisionesGlobal()
+      .then((n) => {
+        if (!cancelled) setColaRevisionesN(n)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast.error('No se pudo cargar el conteo de revisiones Tally')
+          setColaRevisionesN(0)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [esAgenda, loading])
 
   const filterColumns: FiltroColumna[] = useMemo(
     () => [
@@ -255,6 +312,12 @@ export function CrmGlobal() {
         etiqueta: 'Fuente',
         tipo: 'select',
         opciones: FUENTES_SPEAKER,
+      },
+      {
+        campo: '_origen_ficha',
+        etiqueta: 'Origen de ficha',
+        tipo: 'select',
+        opciones: [...ORIGEN_FICHA_FILTRO],
       },
       { campo: '_conSesiones', etiqueta: 'Tiene sesiones', tipo: 'boolean' },
       {
@@ -285,9 +348,12 @@ export function CrmGlobal() {
       ) {
         return false
       }
-      return filaPasaFiltros((campo) => getValSpeaker(sp, campo, {}), filtros)
+      return filaPasaFiltros((campo) => {
+        if (campo === '_origen_ficha') return origenFichaMap[sp.id] ?? null
+        return getValSpeaker(sp, campo, {})
+      }, filtros)
     })
-  }, [speakers, busqueda, filtros])
+  }, [speakers, busqueda, filtros, origenFichaMap])
 
   function abrirCrear() {
     setModo('create')
@@ -335,6 +401,21 @@ export function CrmGlobal() {
                 filtros={filtros}
                 onChange={setFiltros}
               />
+              {esAgenda && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => {
+                    document
+                      .getElementById('revisiones-tally')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }}
+                >
+                  Revisiones Tally ({colaRevisionesN})
+                </Button>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -394,6 +475,7 @@ export function CrmGlobal() {
                     <TableHead>Email secundario</TableHead>
                     <TableHead>Sesiones</TableHead>
                     <TableHead>Fuente</TableHead>
+                    <TableHead>Origen de ficha</TableHead>
                     <TableHead>Eventos</TableHead>
                     <TableHead className="text-right">Acciones</TableHead>
                   </TableRow>
@@ -529,6 +611,9 @@ export function CrmGlobal() {
                         </TableCell>
                         <TableCell>
                           <FuenteBadge fuente={sp.fuente} />
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {origenFichaMap[sp.id] ?? '—'}
                         </TableCell>
                         <TableCell>
                           <EventosCell
