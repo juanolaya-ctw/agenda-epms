@@ -73,6 +73,8 @@ type ConteosEnviosTally = {
   vinculados: number
   creados: number
   por_revisar: number
+  aceptados: number
+  rechazados: number
   invalidos: number
 }
 
@@ -81,6 +83,8 @@ const CONTEOS_ENVIOS_VACIOS: ConteosEnviosTally = {
   vinculados: 0,
   creados: 0,
   por_revisar: 0,
+  aceptados: 0,
+  rechazados: 0,
   invalidos: 0,
 }
 
@@ -543,7 +547,7 @@ export function SettingsTab() {
           setErrorEnvios(msg)
           setEnvios([])
           setConteosEnvios(CONTEOS_ENVIOS_VACIOS)
-          toast.error(`Envíos Tally: ${msg}`)
+          toast.error('No se pudieron cargar los envíos Tally.')
         } else {
           setEnvios((enviosRes.data as TallyEnvioRow[] | null) ?? [])
           const next = { ...CONTEOS_ENVIOS_VACIOS }
@@ -555,6 +559,8 @@ export function SettingsTab() {
             else if (b === 'vinculados') next.vinculados++
             else if (b === 'creados') next.creados++
             else if (b === 'por_revisar') next.por_revisar++
+            else if (b === 'aceptados') next.aceptados++
+            else if (b === 'rechazados') next.rechazados++
             else if (b === 'invalidos') next.invalidos++
           }
           setConteosEnvios(next)
@@ -1050,6 +1056,8 @@ export function SettingsTab() {
               conteosEnvios.vinculados +
               conteosEnvios.creados +
               conteosEnvios.por_revisar +
+              conteosEnvios.aceptados +
+              conteosEnvios.rechazados +
               conteosEnvios.invalidos ===
               0 ? (
             <p className="text-xs text-muted-foreground">Aún no hay envíos</p>
@@ -1060,6 +1068,8 @@ export function SettingsTab() {
                 <span>· Vinculados: {conteosEnvios.vinculados}</span>
                 <span>· Creados: {conteosEnvios.creados}</span>
                 <span>· Por revisar: {conteosEnvios.por_revisar}</span>
+                <span>· Aceptados: {conteosEnvios.aceptados}</span>
+                <span>· Rechazados: {conteosEnvios.rechazados}</span>
                 <span>· Inválidos: {conteosEnvios.invalidos}</span>
               </div>
               <div className="overflow-x-auto rounded-md border border-border">
@@ -1090,10 +1100,14 @@ export function SettingsTab() {
                           </td>
                           <td className="px-2 py-1.5 min-w-0 max-w-[10rem] truncate">
                             {nombre}
-                            {porRevisar && (
-                              <p className="text-[10px] text-destructive">
-                                Pendiente de revisión: se resuelve en la
-                                próxima versión
+                            {porRevisar && eventoId && (
+                              <p className="text-[10px]">
+                                <Link
+                                  to={`/workspace/${eventoId}/agenda/speakers/revisiones/${e.id}`}
+                                  className="text-secondary underline-offset-2 hover:underline"
+                                >
+                                  Revisar
+                                </Link>
                               </p>
                             )}
                           </td>

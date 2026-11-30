@@ -32,6 +32,7 @@ export const TALLY_ENVIO_RAZON_LABELS: Record<string, string> = {
   sin_coincidencia: 'Sin coincidencia',
   formulario_desconocido: 'Formulario desconocido',
   payload_invalido: 'Payload inválido',
+  duplicado_legado: 'Duplicado legado (pre-Fase 5)',
 }
 
 export function labelEstadoTallyEnvio(estado: string): string {
@@ -48,7 +49,15 @@ export function labelRazonTallyEnvio(razon: string | null | undefined): string {
 /** Agrupa estados para los chips de conteo en Settings. */
 export function bucketEstadoTallyEnvio(
   estado: string,
-): 'recibidos' | 'vinculados' | 'creados' | 'por_revisar' | 'invalidos' | 'otros' {
+):
+  | 'recibidos'
+  | 'vinculados'
+  | 'creados'
+  | 'por_revisar'
+  | 'aceptados'
+  | 'rechazados'
+  | 'invalidos'
+  | 'otros' {
   switch (estado) {
     case 'recibido':
       return 'recibidos'
@@ -58,6 +67,10 @@ export function bucketEstadoTallyEnvio(
       return 'creados'
     case 'pendiente_revision':
       return 'por_revisar'
+    case 'aceptado':
+      return 'aceptados'
+    case 'rechazado':
+      return 'rechazados'
     case 'invalido':
     case 'formulario_desconocido':
       return 'invalidos'

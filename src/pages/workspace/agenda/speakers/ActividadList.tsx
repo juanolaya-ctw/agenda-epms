@@ -1,9 +1,13 @@
 import { CircleDot, History, NotebookPen } from 'lucide-react'
 import { formatCambioValores } from '@/lib/actividadFormat'
-import { labelOrigenActividad } from '@/lib/actividadLabels'
+import { labelCampoActividad, labelOrigenActividad } from '@/lib/actividadLabels'
 import { timestampAFechaHoraBogota, timestampAYmdBogota } from '@/lib/bogotaDate'
 import { autorGestion } from '@/lib/gestionAutor'
 import { GESTION_TIPO_LABELS } from '@/lib/gestionTipos'
+import {
+  textoActividadMerge,
+  textoActividadTallyAceptado,
+} from '@/lib/tallyRevision'
 import {
   mensajeVacioActividad,
   nombreActorActividad,
@@ -89,7 +93,25 @@ export function ActividadList({
           c.origen,
           nombresPorUsuario,
         )
-        const Icon = c.campo === 'alta' || c.campo === 'membresia' ? History : CircleDot
+        const esMerge =
+          c.ambito === 'merge' || c.origen === 'merge' || c.campo === 'fusion'
+        const esTallyAceptado =
+          c.origen === 'tally' && Boolean(c.actor_id) && c.campo !== 'alta'
+        const Icon =
+          esMerge || c.campo === 'alta' || c.campo === 'membresia'
+            ? History
+            : CircleDot
+        const titulo = esMerge
+          ? `${textoActividadMerge()} · ${cuando}`
+          : esTallyAceptado
+            ? `${textoActividadTallyAceptado({
+                eventoNombre: item.eventoNombre,
+                campo: labelCampoActividad(c.campo),
+                valorAnterior: anterior === '—' ? null : anterior,
+                valorNuevo: nuevo === '—' ? null : nuevo,
+                actorNombre: actor,
+              })} · ${cuando}`
+            : `${campoLabel} · ${cuando}`
         return (
           <li
             key={item.id}
@@ -101,25 +123,25 @@ export function ActividadList({
                 aria-hidden
               />
               <div className="min-w-0 flex-1">
-                <p className="font-medium">
-                  {campoLabel} · {cuando}
-                </p>
-                {mostrarEvento && item.eventoNombre && (
+                <p className="font-medium">{titulo}</p>
+                {mostrarEvento && item.eventoNombre && !esTallyAceptado && (
                   <p className="text-muted-foreground">{item.eventoNombre}</p>
                 )}
-                {c.campo !== 'alta' && (
+                {!esMerge && !esTallyAceptado && c.campo !== 'alta' && (
                   <p className="mt-0.5 text-muted-foreground">
                     <span className="line-through opacity-70">{anterior}</span>
                     {' → '}
                     <span>{nuevo}</span>
                   </p>
                 )}
-                {c.campo === 'alta' && (
+                {!esMerge && !esTallyAceptado && c.campo === 'alta' && (
                   <p className="mt-0.5 text-muted-foreground">{nuevo}</p>
                 )}
-                <p className="mt-0.5 text-muted-foreground">
-                  Por: {actor} · {labelOrigenActividad(c.origen)}
-                </p>
+                {!esTallyAceptado && (
+                  <p className="mt-0.5 text-muted-foreground">
+                    Por: {actor} · {labelOrigenActividad(c.origen)}
+                  </p>
+                )}
               </div>
             </div>
           </li>

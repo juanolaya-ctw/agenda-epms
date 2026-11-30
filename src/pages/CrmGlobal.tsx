@@ -52,6 +52,7 @@ import {
 import { EliminarSpeakerDialog } from '@/pages/workspace/agenda/speakers/EliminarSpeakerDialog'
 import { downloadSpeakersCsv } from '@/pages/workspace/agenda/speakers/exportSpeakersCsv'
 import { ImportSpeakersDialog } from '@/pages/workspace/agenda/speakers/ImportSpeakersDialog'
+import { CrmRevisionesTally } from '@/pages/CrmRevisionesTally'
 import { SpeakerPerfilDialog } from '@/pages/workspace/agenda/speakers/SpeakerPerfilDialog'
 import { FuenteBadge, iniciales } from '@/pages/workspace/agenda/speakers/speakerUtils'
 import {
@@ -562,6 +563,8 @@ export function CrmGlobal() {
               </Table>
             </div>
           )}
+
+          {esAgenda && <CrmRevisionesTally workspaces={workspaces} />}
         </div>
       </main>
 

@@ -71,6 +71,8 @@ import {
   type FiltroActivo,
   type FiltroColumna,
 } from '@/components/table-filters/TableFilters'
+import { useNavigate } from 'react-router-dom'
+import { contarPendientesEvento } from '@/hooks/useRevisionesData'
 import { AsociarSpeakerDialog } from './AsociarSpeakerDialog'
 import { AltaRapidaProspectoDialog } from './AltaRapidaProspectoDialog'
 import { ImportSpeakersDialog } from './ImportSpeakersDialog'
@@ -200,8 +202,10 @@ export function SpeakersTable({
 }: SpeakersTableProps) {
   const { usuario } = useAuth()
   const { workspace } = useWorkspace()
+  const navigate = useNavigate()
   const esAgenda = usuario?.area === 'Agenda'
   const puedeGestiones = esAgenda && !readOnly
+  const [pendientesTally, setPendientesTally] = useState(0)
   const {
     speakers,
     propiedades,
@@ -271,6 +275,24 @@ export function SpeakersTable({
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!esAgenda || readOnly) {
+      setPendientesTally(0)
+      return
+    }
+    let cancelled = false
+    void contarPendientesEvento(eventoId)
+      .then((n) => {
+        if (!cancelled) setPendientesTally(n)
+      })
+      .catch(() => {
+        if (!cancelled) setPendientesTally(0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [eventoId, esAgenda, readOnly, loading])
 
   const [ultimasGestionesOk, setUltimasGestionesOk] = useState(true)
   const ultimasGestionesGen = useRef(0)
@@ -1428,6 +1450,18 @@ export function SpeakersTable({
           {!readOnly && (
             <>
               <NuevaPropiedadDialog eventoId={eventoId} onCreada={refetch} />
+              {esAgenda && pendientesTally > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    navigate(
+                      `/workspace/${eventoId}/agenda/speakers/revisiones`,
+                    )
+                  }
+                >
+                  Revisiones Tally ({pendientesTally})
+                </Button>
+              )}
               {esAgenda && (
                 <Button
                   variant="outline"
