@@ -4,16 +4,14 @@ import {
 } from '@/hooks/useActividadData'
 import { isUuid } from '@/lib/isUuid'
 import {
-  origenFicha,
-  resolverOrigenCampo,
+  origenesFichaPorSpeaker,
   type CambioProcedencia,
   type EnvioAceptadoProcedencia,
-  type OrigenCampoResult,
-  type OrigenFichaLabel,
-  CAMPOS_PROCEDENCIA,
 } from '@/lib/procedencia'
+
+export { origenesFichaPorSpeaker }
 import { supabase } from '@/lib/supabase'
-import { chunkIds, mapIdBatches } from '@/lib/supabasePaged'
+import { chunkIds } from '@/lib/supabasePaged'
 
 const ENVIO_COLS =
   'id, speaker_id, evento_id, estado, campos, respuestas, payload_raw, submitted_at, created_at, tally_form_id, razon, confianza'
@@ -181,58 +179,6 @@ export async function cargarInsumosProcedenciaListado(
     cambios: parts.flatMap((p) => p.cambios),
     envios: parts.flatMap((p) => p.envios),
   }
-}
-
-/** @deprecated usar chunkIds; reexport para tests. */
-export { mapIdBatches }
-
-export function origenesFichaPorSpeaker(opts: {
-  speakers: Array<{
-    id: string
-    [k: string]: unknown
-  }>
-  cambios: CambioProcedencia[]
-  envios: EnvioAceptadoProcedencia[]
-  modo: 'evento' | 'crm'
-  /** speakerId → tally_envio_aceptado_id (solo evento) */
-  aceptadoPorSpeaker?: Record<string, string | null | undefined>
-  nombresEvento?: Map<string, string>
-}): Record<string, OrigenFichaLabel | null> {
-  const cambiosPor = new Map<string, CambioProcedencia[]>()
-  for (const c of opts.cambios) {
-    const list = cambiosPor.get(c.speaker_id)
-    if (list) list.push(c)
-    else cambiosPor.set(c.speaker_id, [c])
-  }
-  const enviosPor = new Map<string, EnvioAceptadoProcedencia[]>()
-  for (const e of opts.envios) {
-    if (!e.speaker_id) continue
-    const list = enviosPor.get(e.speaker_id)
-    if (list) list.push(e)
-    else enviosPor.set(e.speaker_id, [e])
-  }
-
-  const out: Record<string, OrigenFichaLabel | null> = {}
-  for (const sp of opts.speakers) {
-    const cambiosSp = cambiosPor.get(sp.id) ?? []
-    const enviosSp = enviosPor.get(sp.id) ?? []
-    const resultados: Array<OrigenCampoResult | null> = []
-    for (const campo of CAMPOS_PROCEDENCIA) {
-      resultados.push(
-        resolverOrigenCampo({
-          campo,
-          valorActual: sp[campo] as string | null,
-          cambios: cambiosSp,
-          enviosAceptados: enviosSp,
-          modo: opts.modo,
-          tallyEnvioAceptadoId: opts.aceptadoPorSpeaker?.[sp.id] ?? null,
-          nombresEvento: opts.nombresEvento,
-        }),
-      )
-    }
-    out[sp.id] = origenFicha(resultados)
-  }
-  return out
 }
 
 export async function contarColaRevisionesGlobal(): Promise<number> {
