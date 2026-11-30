@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Image as ImageIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { COVER_ACCEPT, validarCoverFile } from '@/lib/coverUpload'
+import {
+  COVER_ACCEPT,
+  coverUpdateAfectoFilas,
+  validarCoverFile,
+} from '@/lib/coverUpload'
 import { supabase } from '@/lib/supabase'
 import { useWorkspace } from '@/contexts/WorkspaceContext'
 
@@ -52,11 +56,13 @@ export function WorkspaceCoverBanner({ eventoId }: WorkspaceCoverBannerProps) {
         .from('speaker-fotos')
         .getPublicUrl(filename)
 
-      const { error: updateError } = await supabase
+      const updateResult = await supabase
         .from('eventos')
         .update({ cover_url: data.publicUrl })
         .eq('id', eventoId)
-      if (updateError) throw new Error(updateError.message)
+        .select('id')
+      const check = coverUpdateAfectoFilas(updateResult)
+      if (!check.ok) throw new Error(check.message)
 
       setCoverUrl(data.publicUrl)
       updateWorkspace(eventoId, { coverUrl: data.publicUrl })

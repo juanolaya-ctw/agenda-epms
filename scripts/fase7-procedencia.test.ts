@@ -31,7 +31,7 @@ function cambio(
 }
 
 describe('resolverOrigenCampo — evidencia estricta', () => {
-  it('prospecto solo-equipo sin fila por campo → null (Sin historial)', () => {
+  it('prospecto solo-equipo sin fila por campo → null (sin badge)', () => {
     const r = resolverOrigenCampo({
       campo: 'cargo',
       valorActual: 'VP',
@@ -63,7 +63,7 @@ describe('resolverOrigenCampo — evidencia estricta', () => {
     assert.equal(r!.valorAnterior, 'Dir')
   })
 
-  it('import Excel coincidente sin fila ni envío → Sin historial', () => {
+  it('import Excel coincidente sin fila ni envío → null (sin badge)', () => {
     const r = resolverOrigenCampo({
       campo: 'cargo',
       valorActual: 'CEO',

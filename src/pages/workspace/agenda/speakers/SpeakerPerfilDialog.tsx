@@ -156,6 +156,7 @@ export function SpeakerPerfilDialog({
   const esAgenda = usuario?.area === 'Agenda'
   const [form, setForm] = useState<FormState>(() => initialForm(speaker))
   const [actividadRefreshKey, setActividadRefreshKey] = useState(0)
+  const [mostrarHistorial, setMostrarHistorial] = useState(false)
   const [procCambios, setProcCambios] = useState<
     Awaited<ReturnType<typeof cargarProcedenciaPerfil>>['cambios']
   >([])
@@ -235,6 +236,7 @@ export function SpeakerPerfilDialog({
       setViaticosNota(speaker?.viaticos_nota ?? '')
       setPistaEspacio(speaker?.pista_espacio ?? '')
       setNotasInternas(speaker?.notas_internas ?? '')
+      setMostrarHistorial(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, speakerId])
@@ -820,10 +822,7 @@ export function SpeakerPerfilDialog({
                   return (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-xs text-muted-foreground">Foto</span>
-                  <CampoOrigenBadge
-                    origen={origenFoto}
-                    sinHistorial={Boolean(fotoUrl?.trim()) && !origenFoto}
-                  />
+                  <CampoOrigenBadge origen={origenFoto} />
                 </div>
                   )
                 })()}
@@ -848,6 +847,34 @@ export function SpeakerPerfilDialog({
               </div>
             </div>
 
+            {esAgenda &&
+              gestionesModo !== 'oculto' &&
+              mode === 'edit' &&
+              speakerId &&
+              open && (
+                <div className="flex flex-col gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-fit"
+                    onClick={() => setMostrarHistorial((v) => !v)}
+                  >
+                    {mostrarHistorial ? 'Ocultar historial' : 'Ver historial'}
+                  </Button>
+                  {mostrarHistorial && (
+                    <ActividadSection
+                      modo={gestionesModo === 'global' ? 'global' : 'evento'}
+                      speakerId={speakerId}
+                      eventoId={
+                        gestionesModo === 'evento' ? eventoId : undefined
+                      }
+                      refreshKey={actividadRefreshKey}
+                    />
+                  )}
+                </div>
+              )}
+
             {diffsSnapshot.length > 0 && (
               <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
                 <p className="font-medium text-foreground">
@@ -866,16 +893,12 @@ export function SpeakerPerfilDialog({
 
             {CAMPOS.map((campo) => {
               const origen = origenDeCampo(campo.key, form[campo.key])
-              const tieneValor = Boolean(form[campo.key]?.trim())
               return (
                 <div key={campo.key} className="flex w-full flex-col gap-1.5">
                   <Label htmlFor={`sp-${campo.key}`} className="flex flex-wrap items-center">
                     {campo.label}
                     {campo.required ? ' *' : ''}
-                    <CampoOrigenBadge
-                      origen={origen}
-                      sinHistorial={tieneValor && !origen}
-                    />
+                    <CampoOrigenBadge origen={origen} />
                   </Label>
                   <Input
                     id={`sp-${campo.key}`}
@@ -895,10 +918,7 @@ export function SpeakerPerfilDialog({
             <div className="flex w-full flex-col gap-1.5">
               <Label htmlFor="sp-bio" className="flex flex-wrap items-center">
                 Bio
-                <CampoOrigenBadge
-                  origen={origenBio}
-                  sinHistorial={Boolean(form.bio?.trim()) && !origenBio}
-                />
+                <CampoOrigenBadge origen={origenBio} />
               </Label>
               <Textarea
                 id="sp-bio"
@@ -1138,15 +1158,6 @@ export function SpeakerPerfilDialog({
                       setActividadRefreshKey((k) => k + 1)
                       onSaved()
                     }}
-                  />
-                  <div className="border-t border-border" />
-                  <ActividadSection
-                    modo={gestionesModo === 'global' ? 'global' : 'evento'}
-                    speakerId={speakerId}
-                    eventoId={
-                      gestionesModo === 'evento' ? eventoId : undefined
-                    }
-                    refreshKey={actividadRefreshKey}
                   />
                   <div className="border-t border-border" />
                 </>

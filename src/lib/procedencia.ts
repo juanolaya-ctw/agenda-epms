@@ -200,7 +200,7 @@ function esCampoFicha(campo: string): boolean {
 }
 
 /**
- * Evidencia estricta por campo. Devuelve null → UI pinta «Sin historial» si hay valor.
+ * Evidencia estricta por campo. Devuelve null → sin badge en la UI.
  */
 export function resolverOrigenCampo(opts: {
   campo: string
