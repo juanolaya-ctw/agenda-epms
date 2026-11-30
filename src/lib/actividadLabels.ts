@@ -16,9 +16,13 @@ export type ActividadOrigen = (typeof ACTIVIDAD_ORIGENES)[number]
 export const ACTIVIDAD_ORIGEN_LABELS: Record<ActividadOrigen, string> = {
   edicion_equipo: 'Edición de equipo',
   tally: 'Tally',
-  merge: 'Merge',
+  merge: 'Fusión',
   import_excel: 'Import Excel',
   sistema: 'Sistema',
+}
+
+export const ACTIVIDAD_CAMPO_LABELS_EXTRA: Record<string, string> = {
+  fusion: 'Fusión',
 }
 
 export const ACTIVIDAD_CAMPO_LABELS: Record<string, string> = {
@@ -51,7 +55,11 @@ export const ACTIVIDAD_CAMPO_LABELS: Record<string, string> = {
 }
 
 export function labelCampoActividad(campo: string): string {
-  return ACTIVIDAD_CAMPO_LABELS[campo] ?? campo
+  return (
+    ACTIVIDAD_CAMPO_LABELS[campo] ??
+    ACTIVIDAD_CAMPO_LABELS_EXTRA[campo] ??
+    campo
+  )
 }
 
 export function labelOrigenActividad(origen: string): string {

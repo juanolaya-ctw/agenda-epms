@@ -85,8 +85,38 @@ export function filtrarCambiosPorOrigen(
 }
 
 /**
+ * Colapsa filas origen/ambito merge del mismo speaker e instante
+ * en un solo cambio (prioriza campo='fusion').
+ */
+export function colapsarCambiosMerge(
+  cambios: ReadonlyArray<SpeakerCambio>,
+): SpeakerCambio[] {
+  const mergeKeysDone = new Set<string>()
+  const result: SpeakerCambio[] = []
+  for (const c of cambios) {
+    const isMerge = c.origen === 'merge' || c.ambito === 'merge'
+    if (!isMerge) {
+      result.push(c)
+      continue
+    }
+    const key = `${c.speaker_id}\0${c.created_at}`
+    if (mergeKeysDone.has(key)) continue
+    mergeKeysDone.add(key)
+    const group = cambios.filter(
+      (x) =>
+        (x.origen === 'merge' || x.ambito === 'merge') &&
+        x.speaker_id === c.speaker_id &&
+        x.created_at === c.created_at,
+    )
+    result.push(group.find((x) => x.campo === 'fusion') ?? c)
+  }
+  return result
+}
+
+/**
  * Mezcla cambios + gestiones, más reciente primero.
  * Empate: created_at igual → orden estable por id DESC.
+ * Las filas merge del mismo instante se colapsan a un ítem «Fusión…».
  */
 export function mergeActividadTimeline(
   cambios: ReadonlyArray<SpeakerCambio>,
@@ -94,7 +124,7 @@ export function mergeActividadTimeline(
   nombresEvento: ReadonlyMap<string, string> = new Map(),
 ): ActividadItem[] {
   const items: ActividadItem[] = []
-  for (const c of cambios) {
+  for (const c of colapsarCambiosMerge(cambios)) {
     items.push({
       kind: 'cambio',
       id: `cambio:${c.id}`,

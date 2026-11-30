@@ -42,6 +42,16 @@ const SpeakersTab = lazy(() =>
     default: m.SpeakersTab,
   })),
 )
+const RevisionesList = lazy(() =>
+  import('@/pages/workspace/agenda/speakers/revisiones/RevisionesList').then(
+    (m) => ({ default: m.RevisionesList }),
+  ),
+)
+const RevisionCasoPage = lazy(() =>
+  import('@/pages/workspace/agenda/speakers/revisiones/RevisionCasoPage').then(
+    (m) => ({ default: m.RevisionCasoPage }),
+  ),
+)
 const RequestsTab = lazy(() =>
   import('@/pages/workspace/agenda/RequestsTab').then((m) => ({
     default: m.RequestsTab,
@@ -178,6 +188,14 @@ createRoot(document.getElementById('root')!).render(
                 <Route index element={<DashboardTab />} />
                 <Route path="sesiones" element={<SesionesTab />} />
                 <Route path="speakers" element={<SpeakersTab />} />
+                <Route
+                  path="speakers/revisiones"
+                  element={<RevisionesList />}
+                />
+                <Route
+                  path="speakers/revisiones/:envioId"
+                  element={<RevisionCasoPage />}
+                />
                 <Route path="requests" element={<RequestsTab />} />
                 <Route path="quotes" element={<QuotesTab />} />
               </Route>

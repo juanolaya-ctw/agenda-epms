@@ -26,6 +26,7 @@ import {
   actualizarMembresiaEventoSpeaker,
   actualizarSpeaker,
   asociarSpeakerAEvento,
+  buscarSpeakersGlobales,
   crearSpeaker,
   guardarValorPropiedad,
   listarUsuariosAgenda,
@@ -36,11 +37,17 @@ import {
   type ParticipacionSesion,
   type PropiedadCustom,
   type Speaker,
+  type SpeakerBusqueda,
   type SpeakerEditable,
   type UsuarioAgenda,
 } from '@/hooks/useSpeakersData'
 import { useAuth } from '@/contexts/AuthContext'
+import { fusionarSpeakers } from '@/hooks/useRevisionesData'
 import { planAltaSpeaker } from '@/lib/altaSpeaker'
+import {
+  mensajeErrorRevision,
+  puedeFusionar,
+} from '@/lib/tallyRevision'
 import {
   timestampAYmdBogota,
   ymdATimestampBogota,
@@ -141,6 +148,11 @@ export function SpeakerPerfilDialog({
   const esAgenda = usuario?.area === 'Agenda'
   const [form, setForm] = useState<FormState>(() => initialForm(speaker))
   const [actividadRefreshKey, setActividadRefreshKey] = useState(0)
+  const [fusionOpen, setFusionOpen] = useState(false)
+  const [fusionQ, setFusionQ] = useState('')
+  const [fusionHits, setFusionHits] = useState<SpeakerBusqueda[]>([])
+  const [fusionTarget, setFusionTarget] = useState<SpeakerBusqueda | null>(null)
+  const [fusionBusy, setFusionBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [fotoUrl, setFotoUrl] = useState<string | null>(speaker?.foto_url ?? null)
   const [fotoPendiente, setFotoPendiente] = useState<File | null>(null)
@@ -1213,9 +1225,110 @@ export function SpeakerPerfilDialog({
                 </div>
               </>
             )}
+
+            {esAgenda &&
+              puedeFusionar(usuario) &&
+              mode === 'edit' &&
+              speaker &&
+              !readOnly && (
+                <div className="border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setFusionOpen(true)
+                      setFusionQ('')
+                      setFusionHits([])
+                      setFusionTarget(null)
+                    }}
+                  >
+                    Fusionar con otro speaker…
+                  </Button>
+                </div>
+              )}
           </div>
         </div>
       </DialogContent>
+
+      <Dialog open={fusionOpen} onOpenChange={setFusionOpen}>
+        <DialogContent className="min-w-0">
+          <DialogHeader>
+            <DialogTitle>Fusionar speakers</DialogTitle>
+            <DialogDescription>
+              Este perfil será el ganador. El otro registro se elimina tras
+              re-apuntar membresías y gestiones. Bloqueado si tiene sesiones,
+              toolkit o quotes.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={fusionQ}
+            placeholder="Buscar el otro registro…"
+            onChange={(e) => {
+              const v = e.target.value
+              setFusionQ(v)
+              if (v.trim().length < 2) {
+                setFusionHits([])
+                return
+              }
+              void buscarSpeakersGlobales(v.trim())
+                .then((rows) =>
+                  setFusionHits(rows.filter((r) => r.id !== speaker?.id)),
+                )
+                .catch(() => toast.error('No se pudo buscar.'))
+            }}
+          />
+          <ul className="max-h-40 space-y-1 overflow-y-auto text-xs">
+            {fusionHits.map((h) => (
+              <li key={h.id}>
+                <button
+                  type="button"
+                  className="w-full rounded border border-border px-2 py-1 text-left hover:bg-muted/40"
+                  onClick={() => setFusionTarget(h)}
+                >
+                  {h.nombre} · {h.email || 'sin email'}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {fusionTarget && (
+            <p className="text-xs">
+              Perdedor: <strong>{fusionTarget.nombre}</strong>. Confirma para
+              fusionar en <strong>{speaker?.nombre}</strong>.
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFusionOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              disabled={!fusionTarget || fusionBusy || !speaker}
+              onClick={() => {
+                if (!speaker || !fusionTarget) return
+                setFusionBusy(true)
+                void fusionarSpeakers({
+                  ganadorId: speaker.id,
+                  perdedorId: fusionTarget.id,
+                })
+                  .then(() => {
+                    toast.success('Fusión completada')
+                    setFusionOpen(false)
+                    onSaved()
+                  })
+                  .catch((err) => toast.error(mensajeErrorRevision(err)))
+                  .finally(() => setFusionBusy(false))
+              }}
+            >
+              {fusionBusy ? 'Fusionando…' : 'Confirmar fusión'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   )
 }
