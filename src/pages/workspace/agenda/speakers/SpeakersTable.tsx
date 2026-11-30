@@ -73,6 +73,11 @@ import {
 } from '@/components/table-filters/TableFilters'
 import { useNavigate } from 'react-router-dom'
 import { contarPendientesEvento } from '@/hooks/useRevisionesData'
+import {
+  cargarInsumosProcedenciaListado,
+  origenesFichaPorSpeaker,
+} from '@/hooks/useProcedenciaData'
+import type { OrigenFichaLabel } from '@/lib/procedencia'
 import { AsociarSpeakerDialog } from './AsociarSpeakerDialog'
 import { AltaRapidaProspectoDialog } from './AltaRapidaProspectoDialog'
 import { ImportSpeakersDialog } from './ImportSpeakersDialog'
@@ -91,6 +96,7 @@ import {
 } from './speakerUtils'
 import {
   FUENTES_SPEAKER,
+  ORIGEN_FICHA_FILTRO,
   getValSpeaker,
   opcionesResponsable,
   opcionesUnicas,
@@ -294,6 +300,42 @@ export function SpeakersTable({
     }
   }, [eventoId, esAgenda, readOnly, loading])
 
+  const [origenFichaMap, setOrigenFichaMap] = useState<
+    Record<string, OrigenFichaLabel | null>
+  >({})
+
+  useEffect(() => {
+    if (loading || speakers.length === 0) {
+      setOrigenFichaMap({})
+      return
+    }
+    let cancelled = false
+    const ids = speakers.map((s) => s.id)
+    void cargarInsumosProcedenciaListado(ids)
+      .then((insumos) => {
+        if (cancelled) return
+        const aceptado: Record<string, string | null> = {}
+        for (const sp of speakers) {
+          aceptado[sp.id] = sp.tally_envio_aceptado_id
+        }
+        setOrigenFichaMap(
+          origenesFichaPorSpeaker({
+            speakers,
+            cambios: insumos.cambios,
+            envios: insumos.envios,
+            modo: 'evento',
+            aceptadoPorSpeaker: aceptado,
+          }),
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setOrigenFichaMap({})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [speakers, loading])
+
   const [ultimasGestionesOk, setUltimasGestionesOk] = useState(true)
   const ultimasGestionesGen = useRef(0)
 
@@ -418,6 +460,12 @@ export function SpeakersTable({
         etiqueta: 'Fuente',
         tipo: 'select',
         opciones: FUENTES_SPEAKER,
+      },
+      {
+        campo: '_origen_ficha',
+        etiqueta: 'Origen de ficha',
+        tipo: 'select',
+        opciones: [...ORIGEN_FICHA_FILTRO],
       },
       { campo: '_conSesiones', etiqueta: 'Tiene sesiones', tipo: 'boolean' },
     ]
@@ -572,10 +620,10 @@ export function SpeakersTable({
       ) {
         return false
       }
-      return filaPasaFiltros(
-        (campo) => getValSpeaker(row, campo, valoresPorSpeaker),
-        filtrosSinResponsable,
-      )
+      return filaPasaFiltros((campo) => {
+        if (campo === '_origen_ficha') return origenFichaMap[sp.id] ?? null
+        return getValSpeaker(row, campo, valoresPorSpeaker)
+      }, filtrosSinResponsable)
     })
   }, [
     speakers,
@@ -590,6 +638,7 @@ export function SpeakersTable({
     ultimasGestiones,
     ultimasGestionesOk,
     membresiaOverrides,
+    origenFichaMap,
   ])
 
   const totalCols = columnIds.length
@@ -1043,6 +1092,12 @@ export function SpeakersTable({
         return (
           <TableCell key={columnId}>
             <FuenteBadge fuente={sp.fuente} />
+          </TableCell>
+        )
+      case 'origen_ficha':
+        return (
+          <TableCell key={columnId} className="text-xs text-muted-foreground">
+            {origenFichaMap[sp.id] ?? '—'}
           </TableCell>
         )
       case 'toolkit': {

@@ -55,6 +55,8 @@ export type Speaker = {
   pista_espacio: string | null
   notas_internas: string | null
   datos_prospeccion: DatosProspeccion | null
+  /** Último envío Tally aceptado/auto de ESTE evento. Null en CRM global. */
+  tally_envio_aceptado_id: string | null
   /** Nombres de eventos (membresía), para búsqueda/filtros. */
   eventosParticipados: string[]
   /** Membresía evento_speakers con id para asociar desde CRM. */
@@ -154,6 +156,7 @@ type MembresiaExtras = {
   pista_espacio?: string | null
   notas_internas?: string | null
   datos_prospeccion?: DatosProspeccion | null
+  tally_envio_aceptado_id?: string | null
 }
 
 function mapSpeakerRow(
@@ -192,6 +195,7 @@ function mapSpeakerRow(
     pista_espacio: pick(extras.pista_espacio),
     notas_internas: pick(extras.notas_internas),
     datos_prospeccion: extras.datos_prospeccion ?? null,
+    tally_envio_aceptado_id: pick(extras.tally_envio_aceptado_id),
     eventosParticipados:
       extras.eventosParticipados.length > 0
         ? extras.eventosParticipados
@@ -213,6 +217,7 @@ type EventoSpeakerEmbed = {
   pista_espacio?: string | null
   notas_internas?: string | null
   datos_prospeccion?: DatosProspeccion | null
+  tally_envio_aceptado_id?: string | null
 }
 
 function membresiaExtrasFromEmbed(
@@ -230,6 +235,7 @@ function membresiaExtrasFromEmbed(
   | 'pista_espacio'
   | 'notas_internas'
   | 'datos_prospeccion'
+  | 'tally_envio_aceptado_id'
 > {
   const estadoRaw = memb?.estado
   const estadoEnEvento =
@@ -252,6 +258,7 @@ function membresiaExtrasFromEmbed(
     pista_espacio: memb?.pista_espacio ?? null,
     notas_internas: memb?.notas_internas ?? null,
     datos_prospeccion: memb?.datos_prospeccion ?? null,
+    tally_envio_aceptado_id: memb?.tally_envio_aceptado_id ?? null,
   }
 }
 
@@ -364,7 +371,7 @@ const SPEAKER_COLS =
 // sesion_speakers sin !inner: cuentan sesiones pero no excluyen a nadie.
 // El directorio global sigue en loadSpeakersGlobal / CRM.
 const EVENTO_SPEAKERS_EMBED_COLS =
-  'evento_id, estado, toolkit_slug, ' +
+  'evento_id, estado, toolkit_slug, tally_envio_aceptado_id, ' +
   'responsable_id, responsable_texto, proximo_seguimiento_at, proximo_seguimiento_nota, ' +
   'requiere_viaticos, viaticos_nota, pista_espacio, notas_internas, datos_prospeccion'
 

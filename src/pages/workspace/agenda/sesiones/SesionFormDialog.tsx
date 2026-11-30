@@ -178,6 +178,7 @@ export function SesionFormDialog({
       pista_espacio: null,
       notas_internas: null,
       datos_prospeccion: null,
+      tally_envio_aceptado_id: null,
       eventosParticipados: [],
       eventosAsociados: [],
     })

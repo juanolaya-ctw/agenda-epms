@@ -130,7 +130,10 @@ export function CrmRevisionesTally({ workspaces }: Props) {
   }
 
   return (
-    <section className="mt-8 space-y-3">
+    <section
+      id="revisiones-tally"
+      className="mt-8 space-y-3 scroll-mt-20"
+    >
       <h2 className="text-base font-semibold">Revisiones Tally</h2>
       {loading ? (
         <p className="text-sm text-muted-foreground">Cargando…</p>

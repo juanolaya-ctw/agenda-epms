@@ -33,6 +33,7 @@ export const SPEAKERS_FIXED_COLUMNS = [
   { id: 'email_secundario', label: 'Email secundario' },
   { id: 'sesiones', label: 'Sesiones' },
   { id: 'fuente', label: 'Fuente' },
+  { id: 'origen_ficha', label: 'Origen de ficha' },
   { id: 'toolkit', label: 'Toolkit' },
 ] as const
 

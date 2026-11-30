@@ -55,10 +55,18 @@ import {
 import type { EventoSpeakerEstado } from '@/lib/eventoSpeakerEstado'
 import { estadoLocalTrasRegistrarGestion } from '@/lib/gestionForm'
 import { isUuid } from '@/lib/isUuid'
+import { cargarProcedenciaPerfil } from '@/hooks/useProcedenciaData'
+import {
+  diffSnapshotEvento,
+  resolverOrigenCampo,
+  type OrigenCampoResult,
+} from '@/lib/procedencia'
 import { formatDiaLargo } from '../sesiones/format'
 import { ActividadSection } from './ActividadSection'
+import { CampoOrigenBadge } from './CampoOrigenBadge'
 import { GestionesSection } from './GestionesSection'
 import { NuevaPropiedadDialog } from './NuevaPropiedadDialog'
+import { TallySection } from './TallySection'
 import { asChecklist, iniciales, toolkitUrl } from './speakerUtils'
 
 const RESPONSABLE_NONE = '__none__'
@@ -148,6 +156,17 @@ export function SpeakerPerfilDialog({
   const esAgenda = usuario?.area === 'Agenda'
   const [form, setForm] = useState<FormState>(() => initialForm(speaker))
   const [actividadRefreshKey, setActividadRefreshKey] = useState(0)
+  const [procCambios, setProcCambios] = useState<
+    Awaited<ReturnType<typeof cargarProcedenciaPerfil>>['cambios']
+  >([])
+  const [procEnvios, setProcEnvios] = useState<
+    Awaited<ReturnType<typeof cargarProcedenciaPerfil>>['envios']
+  >([])
+  const [procNombresEv, setProcNombresEv] = useState<Map<string, string>>(
+    () => new Map(),
+  )
+  const [procLoading, setProcLoading] = useState(false)
+  const [procError, setProcError] = useState<string | null>(null)
   const [fusionOpen, setFusionOpen] = useState(false)
   const [fusionQ, setFusionQ] = useState('')
   const [fusionHits, setFusionHits] = useState<SpeakerBusqueda[]>([])
@@ -219,6 +238,38 @@ export function SpeakerPerfilDialog({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, speakerId])
+
+  useEffect(() => {
+    if (!open || mode !== 'edit' || !speakerId) {
+      setProcCambios([])
+      setProcEnvios([])
+      setProcNombresEv(new Map())
+      setProcError(null)
+      return
+    }
+    let cancelled = false
+    setProcLoading(true)
+    setProcError(null)
+    void cargarProcedenciaPerfil(speakerId)
+      .then((data) => {
+        if (cancelled) return
+        setProcCambios(data.cambios)
+        setProcEnvios(data.envios)
+        setProcNombresEv(data.nombresEvento)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setProcError('No se pudo cargar la procedencia ni los envíos Tally.')
+        setProcCambios([])
+        setProcEnvios([])
+      })
+      .finally(() => {
+        if (!cancelled) setProcLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, mode, speakerId, actividadRefreshKey])
 
   useEffect(() => {
     if (!open || !mostrarProspeccion) return
@@ -675,6 +726,39 @@ export function SpeakerPerfilDialog({
     setValores(vals.data)
   }
 
+  const modoProcedencia: 'evento' | 'crm' =
+    gestionesModo === 'evento' ? 'evento' : 'crm'
+
+  function origenDeCampo(
+    campo: string,
+    valor: string | null | undefined,
+  ): OrigenCampoResult | null {
+    return resolverOrigenCampo({
+      campo,
+      valorActual: valor,
+      cambios: procCambios,
+      enviosAceptados: procEnvios.filter((e) =>
+        ['aceptado', 'auto_vinculado', 'creado'].includes(e.estado),
+      ),
+      modo: modoProcedencia,
+      tallyEnvioAceptadoId: speaker?.tally_envio_aceptado_id ?? null,
+      eventoId: gestionesModo === 'evento' ? eventoId : null,
+      nombresEvento: procNombresEv,
+    })
+  }
+
+  const aceptadoEvento =
+    gestionesModo === 'evento' && speaker?.tally_envio_aceptado_id
+      ? procEnvios.find((e) => e.id === speaker.tally_envio_aceptado_id)
+      : null
+  const diffsSnapshot =
+    gestionesModo === 'evento' && aceptadoEvento
+      ? diffSnapshotEvento(aceptadoEvento.campos, {
+          ...form,
+          foto_url: fotoUrl,
+        })
+      : []
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[832px] max-h-[85vh] max-w-[calc(100vw-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-white p-0 sm:max-w-[calc(100vw-2rem)]">
@@ -731,6 +815,18 @@ export function SpeakerPerfilDialog({
                 <p className="truncate text-sm font-medium">
                   {form.nombre || 'Sin nombre'}
                 </p>
+                {(() => {
+                  const origenFoto = origenDeCampo('foto_url', fotoUrl)
+                  return (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-xs text-muted-foreground">Foto</span>
+                  <CampoOrigenBadge
+                    origen={origenFoto}
+                    sinHistorial={Boolean(fotoUrl?.trim()) && !origenFoto}
+                  />
+                </div>
+                  )
+                })()}
                 {mode === 'create' && fotoPendiente && (
                   <p className="text-xs text-muted-foreground">
                     Foto lista; se subirá al guardar.
@@ -752,25 +848,58 @@ export function SpeakerPerfilDialog({
               </div>
             </div>
 
-            {CAMPOS.map((campo) => (
-              <div key={campo.key} className="flex w-full flex-col gap-1.5">
-                <Label htmlFor={`sp-${campo.key}`}>
-                  {campo.label}
-                  {campo.required ? ' *' : ''}
-                </Label>
-                <Input
-                  id={`sp-${campo.key}`}
-                  className="w-full"
-                  value={form[campo.key]}
-                  onChange={(e) => set(campo.key, e.target.value)}
-                  readOnly={readOnly}
-                  disabled={readOnly}
-                />
+            {diffsSnapshot.length > 0 && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+                <p className="font-medium text-foreground">
+                  Snapshot de este evento distinto de la ficha
+                </p>
+                <ul className="mt-1 list-inside list-disc text-muted-foreground">
+                  {diffsSnapshot.map((d) => (
+                    <li key={d.campo}>
+                      En este evento figuró como {d.campo}: {d.valorSnapshot}; la
+                      ficha actual dice {d.valorFicha}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            ))}
+            )}
 
+            {CAMPOS.map((campo) => {
+              const origen = origenDeCampo(campo.key, form[campo.key])
+              const tieneValor = Boolean(form[campo.key]?.trim())
+              return (
+                <div key={campo.key} className="flex w-full flex-col gap-1.5">
+                  <Label htmlFor={`sp-${campo.key}`} className="flex flex-wrap items-center">
+                    {campo.label}
+                    {campo.required ? ' *' : ''}
+                    <CampoOrigenBadge
+                      origen={origen}
+                      sinHistorial={tieneValor && !origen}
+                    />
+                  </Label>
+                  <Input
+                    id={`sp-${campo.key}`}
+                    className="w-full"
+                    value={form[campo.key]}
+                    onChange={(e) => set(campo.key, e.target.value)}
+                    readOnly={readOnly}
+                    disabled={readOnly}
+                  />
+                </div>
+              )
+            })}
+
+            {(() => {
+              const origenBio = origenDeCampo('bio', form.bio)
+              return (
             <div className="flex w-full flex-col gap-1.5">
-              <Label htmlFor="sp-bio">Bio</Label>
+              <Label htmlFor="sp-bio" className="flex flex-wrap items-center">
+                Bio
+                <CampoOrigenBadge
+                  origen={origenBio}
+                  sinHistorial={Boolean(form.bio?.trim()) && !origenBio}
+                />
+              </Label>
               <Textarea
                 id="sp-bio"
                 className="w-full"
@@ -781,6 +910,8 @@ export function SpeakerPerfilDialog({
                 disabled={readOnly}
               />
             </div>
+              )
+            })()}
 
             {!readOnly && (
               <Button onClick={handleGuardar} disabled={saving}>
@@ -1020,6 +1151,27 @@ export function SpeakerPerfilDialog({
                   <div className="border-t border-border" />
                 </>
               )}
+
+            {mode === 'edit' && speakerId && open && (
+              <>
+                <TallySection
+                  envios={procEnvios}
+                  eventoId={
+                    gestionesModo === 'evento' && isUuid(eventoId)
+                      ? eventoId
+                      : null
+                  }
+                  tallyEnvioAceptadoId={
+                    speaker?.tally_envio_aceptado_id ?? null
+                  }
+                  nombresEvento={procNombresEv}
+                  esAgenda={esAgenda}
+                  loading={procLoading}
+                  error={procError}
+                />
+                <div className="border-t border-border" />
+              </>
+            )}
 
             {mode === 'create' || !speakerId ? (
               <p className="text-sm text-muted-foreground">

@@ -1,8 +1,11 @@
 import type { FiltroColumna } from '@/components/table-filters/TableFilters'
 import type { PropiedadCustom, Speaker } from '@/hooks/useSpeakersData'
+import { ORIGEN_FICHA_FILTRO_OPCIONES } from '@/lib/procedencia'
 import { claveResponsable } from '@/lib/prospeccionFiltros'
 
 export const FUENTES_SPEAKER = ['tally', 'admin_manual', 'import_sheet']
+
+export const ORIGEN_FICHA_FILTRO = ORIGEN_FICHA_FILTRO_OPCIONES
 
 /** Convierte una propiedad custom del evento en una columna filtrable.
  *  `checklist` se omite (queda legacy). */
