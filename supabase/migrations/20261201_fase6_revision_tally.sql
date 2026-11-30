@@ -291,52 +291,55 @@ BEGIN
       END IF;
     END LOOP;
 
-    IF v_fill <> '{}'::jsonb THEN
-      UPDATE epms.speakers s SET
-        telefono = CASE
-          WHEN v_fill ? 'telefono' AND (s.telefono IS NULL OR btrim(s.telefono) = '')
-          THEN v_fill->>'telefono' ELSE s.telefono END,
-        linkedin_url = CASE
-          WHEN v_fill ? 'linkedin_url' AND (s.linkedin_url IS NULL OR btrim(s.linkedin_url) = '')
-          THEN v_fill->>'linkedin_url' ELSE s.linkedin_url END,
-        tipo_documento = CASE
-          WHEN v_fill ? 'tipo_documento' AND (s.tipo_documento IS NULL OR btrim(s.tipo_documento) = '')
-          THEN v_fill->>'tipo_documento' ELSE s.tipo_documento END,
-        numero_documento = CASE
-          WHEN v_fill ? 'numero_documento' AND (s.numero_documento IS NULL OR btrim(s.numero_documento) = '')
-          THEN v_fill->>'numero_documento' ELSE s.numero_documento END,
-        pais = CASE
-          WHEN v_fill ? 'pais' AND (s.pais IS NULL OR btrim(s.pais) = '')
-          THEN v_fill->>'pais' ELSE s.pais END,
-        ciudad = CASE
-          WHEN v_fill ? 'ciudad' AND (s.ciudad IS NULL OR btrim(s.ciudad) = '')
-          THEN v_fill->>'ciudad' ELSE s.ciudad END,
-        cargo = CASE
-          WHEN v_fill ? 'cargo' AND (s.cargo IS NULL OR btrim(s.cargo) = '')
-          THEN v_fill->>'cargo' ELSE s.cargo END,
-        empresa = CASE
-          WHEN v_fill ? 'empresa' AND (s.empresa IS NULL OR btrim(s.empresa) = '')
-          THEN v_fill->>'empresa' ELSE s.empresa END,
-        email_secundario = CASE
-          WHEN v_fill ? 'email_secundario' AND (s.email_secundario IS NULL OR btrim(s.email_secundario) = '')
-          THEN v_fill->>'email_secundario' ELSE s.email_secundario END,
-        foto_url = CASE
-          WHEN v_fill ? 'foto_url' AND (s.foto_url IS NULL OR btrim(s.foto_url) = '')
-          THEN v_fill->>'foto_url' ELSE s.foto_url END
-      WHERE s.id = v_speaker_id;
-    END IF;
-
     v_sp_nombre_norm := epms.normalizar_texto_match(v_sp.nombre);
 
     IF v_cand_count > 0 AND v_sp_nombre_norm IS DISTINCT FROM v_nombre_norm THEN
+      -- email de A + nombre de B: no rellenar vacíos (datos podrían ser de otra persona)
       v_estado := 'pendiente_revision';
       v_razon := 'email_otra_persona';
-    ELSIF jsonb_array_length(v_conflictos) > 0 THEN
-      v_estado := 'pendiente_revision';
-      v_razon := 'email_exacto_con_conflictos';
     ELSE
-      v_estado := 'auto_vinculado';
-      v_razon := 'email_exacto';
+      IF v_fill <> '{}'::jsonb THEN
+        UPDATE epms.speakers s SET
+          telefono = CASE
+            WHEN v_fill ? 'telefono' AND (s.telefono IS NULL OR btrim(s.telefono) = '')
+            THEN v_fill->>'telefono' ELSE s.telefono END,
+          linkedin_url = CASE
+            WHEN v_fill ? 'linkedin_url' AND (s.linkedin_url IS NULL OR btrim(s.linkedin_url) = '')
+            THEN v_fill->>'linkedin_url' ELSE s.linkedin_url END,
+          tipo_documento = CASE
+            WHEN v_fill ? 'tipo_documento' AND (s.tipo_documento IS NULL OR btrim(s.tipo_documento) = '')
+            THEN v_fill->>'tipo_documento' ELSE s.tipo_documento END,
+          numero_documento = CASE
+            WHEN v_fill ? 'numero_documento' AND (s.numero_documento IS NULL OR btrim(s.numero_documento) = '')
+            THEN v_fill->>'numero_documento' ELSE s.numero_documento END,
+          pais = CASE
+            WHEN v_fill ? 'pais' AND (s.pais IS NULL OR btrim(s.pais) = '')
+            THEN v_fill->>'pais' ELSE s.pais END,
+          ciudad = CASE
+            WHEN v_fill ? 'ciudad' AND (s.ciudad IS NULL OR btrim(s.ciudad) = '')
+            THEN v_fill->>'ciudad' ELSE s.ciudad END,
+          cargo = CASE
+            WHEN v_fill ? 'cargo' AND (s.cargo IS NULL OR btrim(s.cargo) = '')
+            THEN v_fill->>'cargo' ELSE s.cargo END,
+          empresa = CASE
+            WHEN v_fill ? 'empresa' AND (s.empresa IS NULL OR btrim(s.empresa) = '')
+            THEN v_fill->>'empresa' ELSE s.empresa END,
+          email_secundario = CASE
+            WHEN v_fill ? 'email_secundario' AND (s.email_secundario IS NULL OR btrim(s.email_secundario) = '')
+            THEN v_fill->>'email_secundario' ELSE s.email_secundario END,
+          foto_url = CASE
+            WHEN v_fill ? 'foto_url' AND (s.foto_url IS NULL OR btrim(s.foto_url) = '')
+            THEN v_fill->>'foto_url' ELSE s.foto_url END
+        WHERE s.id = v_speaker_id;
+      END IF;
+
+      IF jsonb_array_length(v_conflictos) > 0 THEN
+        v_estado := 'pendiente_revision';
+        v_razon := 'email_exacto_con_conflictos';
+      ELSE
+        v_estado := 'auto_vinculado';
+        v_razon := 'email_exacto';
+      END IF;
     END IF;
 
   ELSIF v_cand_count > 0 THEN
@@ -747,7 +750,13 @@ BEGIN
       estado = 'recibido',
       razon = NULL,
       confianza = NULL,
-      procesado_at = NULL
+      procesado_at = NULL,
+      resuelto_por = p_actor,
+      resuelto_at = now(),
+      resolucion = jsonb_build_object(
+        'accion', 'asignar_evento',
+        'evento_id', p_evento_id
+      )
     WHERE id = p_envio_id;
 
     RETURN epms._tally_procesar_envio(p_envio_id, p_toolkit_slug);
@@ -995,20 +1004,25 @@ BEGIN
     END IF;
 
     IF v_set <> '{}'::jsonb THEN
-      UPDATE epms.speakers s SET
-        nombre = CASE WHEN v_set ? 'nombre' THEN v_set->>'nombre' ELSE s.nombre END,
-        email = CASE WHEN v_set ? 'email' THEN v_set->>'email' ELSE s.email END,
-        telefono = CASE WHEN v_set ? 'telefono' THEN v_set->>'telefono' ELSE s.telefono END,
-        linkedin_url = CASE WHEN v_set ? 'linkedin_url' THEN v_set->>'linkedin_url' ELSE s.linkedin_url END,
-        tipo_documento = CASE WHEN v_set ? 'tipo_documento' THEN v_set->>'tipo_documento' ELSE s.tipo_documento END,
-        numero_documento = CASE WHEN v_set ? 'numero_documento' THEN v_set->>'numero_documento' ELSE s.numero_documento END,
-        pais = CASE WHEN v_set ? 'pais' THEN v_set->>'pais' ELSE s.pais END,
-        ciudad = CASE WHEN v_set ? 'ciudad' THEN v_set->>'ciudad' ELSE s.ciudad END,
-        cargo = CASE WHEN v_set ? 'cargo' THEN v_set->>'cargo' ELSE s.cargo END,
-        empresa = CASE WHEN v_set ? 'empresa' THEN v_set->>'empresa' ELSE s.empresa END,
-        email_secundario = CASE WHEN v_set ? 'email_secundario' THEN v_set->>'email_secundario' ELSE s.email_secundario END,
-        foto_url = CASE WHEN v_set ? 'foto_url' THEN v_set->>'foto_url' ELSE s.foto_url END
-      WHERE s.id = v_destino;
+      BEGIN
+        UPDATE epms.speakers s SET
+          nombre = CASE WHEN v_set ? 'nombre' THEN v_set->>'nombre' ELSE s.nombre END,
+          email = CASE WHEN v_set ? 'email' THEN v_set->>'email' ELSE s.email END,
+          telefono = CASE WHEN v_set ? 'telefono' THEN v_set->>'telefono' ELSE s.telefono END,
+          linkedin_url = CASE WHEN v_set ? 'linkedin_url' THEN v_set->>'linkedin_url' ELSE s.linkedin_url END,
+          tipo_documento = CASE WHEN v_set ? 'tipo_documento' THEN v_set->>'tipo_documento' ELSE s.tipo_documento END,
+          numero_documento = CASE WHEN v_set ? 'numero_documento' THEN v_set->>'numero_documento' ELSE s.numero_documento END,
+          pais = CASE WHEN v_set ? 'pais' THEN v_set->>'pais' ELSE s.pais END,
+          ciudad = CASE WHEN v_set ? 'ciudad' THEN v_set->>'ciudad' ELSE s.ciudad END,
+          cargo = CASE WHEN v_set ? 'cargo' THEN v_set->>'cargo' ELSE s.cargo END,
+          empresa = CASE WHEN v_set ? 'empresa' THEN v_set->>'empresa' ELSE s.empresa END,
+          email_secundario = CASE WHEN v_set ? 'email_secundario' THEN v_set->>'email_secundario' ELSE s.email_secundario END,
+          foto_url = CASE WHEN v_set ? 'foto_url' THEN v_set->>'foto_url' ELSE s.foto_url END
+        WHERE s.id = v_destino;
+      EXCEPTION
+        WHEN unique_violation THEN
+          RAISE EXCEPTION 'email_ya_existe';
+      END;
 
       SELECT coalesce(array_agg(k), ARRAY[]::text[])
       INTO v_campos_aplicados
@@ -1152,10 +1166,21 @@ DECLARE
   v_memb_gan epms.evento_speakers%ROWTYPE;
   v_estado_decision text;
   v_notas text;
+  v_slug_per text;
+  v_gan_en_evento boolean;
   v_vp record;
   v_envio epms.tally_envios%ROWTYPE;
 BEGIN
   IF p_ganador IS NULL OR p_perdedor IS NULL OR p_ganador = p_perdedor THEN
+    RAISE EXCEPTION 'speaker_requerido';
+  END IF;
+
+  SELECT * INTO v_gan FROM epms.speakers WHERE id = p_ganador FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'speaker_requerido';
+  END IF;
+  SELECT * INTO v_per FROM epms.speakers WHERE id = p_perdedor FOR UPDATE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'speaker_requerido';
   END IF;
 
@@ -1167,15 +1192,6 @@ BEGIN
     SELECT 1 FROM epms.toolkit_quotes tq WHERE tq.speaker_id = p_perdedor
   ) THEN
     RAISE EXCEPTION 'fusion_bloqueada';
-  END IF;
-
-  SELECT * INTO v_gan FROM epms.speakers WHERE id = p_ganador FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'speaker_requerido';
-  END IF;
-  SELECT * INTO v_per FROM epms.speakers WHERE id = p_perdedor FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'speaker_requerido';
   END IF;
 
   v_snap := to_jsonb(v_per);
@@ -1250,37 +1266,56 @@ BEGIN
   UPDATE epms.speakers SET email = NULL WHERE id = p_perdedor;
 
   IF v_set <> '{}'::jsonb THEN
-    UPDATE epms.speakers s SET
-      nombre = CASE WHEN v_set ? 'nombre' THEN v_set->>'nombre' ELSE s.nombre END,
-      email = CASE WHEN v_set ? 'email' THEN v_set->>'email' ELSE s.email END,
-      email_secundario = CASE WHEN v_set ? 'email_secundario' THEN v_set->>'email_secundario' ELSE s.email_secundario END,
-      telefono = CASE WHEN v_set ? 'telefono' THEN v_set->>'telefono' ELSE s.telefono END,
-      linkedin_url = CASE WHEN v_set ? 'linkedin_url' THEN v_set->>'linkedin_url' ELSE s.linkedin_url END,
-      foto_url = CASE WHEN v_set ? 'foto_url' THEN v_set->>'foto_url' ELSE s.foto_url END,
-      tipo_documento = CASE WHEN v_set ? 'tipo_documento' THEN v_set->>'tipo_documento' ELSE s.tipo_documento END,
-      numero_documento = CASE WHEN v_set ? 'numero_documento' THEN v_set->>'numero_documento' ELSE s.numero_documento END,
-      bio = CASE WHEN v_set ? 'bio' THEN v_set->>'bio' ELSE s.bio END,
-      pais = CASE WHEN v_set ? 'pais' THEN v_set->>'pais' ELSE s.pais END,
-      ciudad = CASE WHEN v_set ? 'ciudad' THEN v_set->>'ciudad' ELSE s.ciudad END,
-      cargo = CASE WHEN v_set ? 'cargo' THEN v_set->>'cargo' ELSE s.cargo END,
-      empresa = CASE WHEN v_set ? 'empresa' THEN v_set->>'empresa' ELSE s.empresa END
-    WHERE s.id = p_ganador;
+    BEGIN
+      UPDATE epms.speakers s SET
+        nombre = CASE WHEN v_set ? 'nombre' THEN v_set->>'nombre' ELSE s.nombre END,
+        email = CASE WHEN v_set ? 'email' THEN v_set->>'email' ELSE s.email END,
+        email_secundario = CASE WHEN v_set ? 'email_secundario' THEN v_set->>'email_secundario' ELSE s.email_secundario END,
+        telefono = CASE WHEN v_set ? 'telefono' THEN v_set->>'telefono' ELSE s.telefono END,
+        linkedin_url = CASE WHEN v_set ? 'linkedin_url' THEN v_set->>'linkedin_url' ELSE s.linkedin_url END,
+        foto_url = CASE WHEN v_set ? 'foto_url' THEN v_set->>'foto_url' ELSE s.foto_url END,
+        tipo_documento = CASE WHEN v_set ? 'tipo_documento' THEN v_set->>'tipo_documento' ELSE s.tipo_documento END,
+        numero_documento = CASE WHEN v_set ? 'numero_documento' THEN v_set->>'numero_documento' ELSE s.numero_documento END,
+        bio = CASE WHEN v_set ? 'bio' THEN v_set->>'bio' ELSE s.bio END,
+        pais = CASE WHEN v_set ? 'pais' THEN v_set->>'pais' ELSE s.pais END,
+        ciudad = CASE WHEN v_set ? 'ciudad' THEN v_set->>'ciudad' ELSE s.ciudad END,
+        cargo = CASE WHEN v_set ? 'cargo' THEN v_set->>'cargo' ELSE s.cargo END,
+        empresa = CASE WHEN v_set ? 'empresa' THEN v_set->>'empresa' ELSE s.empresa END
+      WHERE s.id = p_ganador;
+    EXCEPTION
+      WHEN unique_violation THEN
+        RAISE EXCEPTION 'email_ya_existe';
+    END;
 
     SELECT coalesce(array_agg(k), ARRAY[]::text[])
     INTO v_campos_aplicados
     FROM jsonb_object_keys(v_set) AS k;
   END IF;
 
-  -- Membresías del perdedor
+  -- Membresías del perdedor (liberar toolkit_slug antes de insertar/heredar)
   FOR v_memb_per IN
     SELECT * FROM epms.evento_speakers WHERE speaker_id = p_perdedor
   LOOP
+    v_slug_per := v_memb_per.toolkit_slug;
+
     SELECT * INTO v_memb_gan
     FROM epms.evento_speakers
     WHERE evento_id = v_memb_per.evento_id
       AND speaker_id = p_ganador;
+    v_gan_en_evento := FOUND;
 
-    IF NOT FOUND THEN
+    -- Re-point gestiones del evento hacia el ganador ANTES de borrar
+    UPDATE epms.evento_speaker_gestiones
+    SET speaker_id = p_ganador
+    WHERE evento_id = v_memb_per.evento_id
+      AND speaker_id = p_perdedor;
+
+    IF NOT v_gan_en_evento THEN
+      -- Ganador no está en el evento: borrar perdedor (libera slug) e insertar
+      DELETE FROM epms.evento_speakers
+      WHERE evento_id = v_memb_per.evento_id
+        AND speaker_id = p_perdedor;
+
       INSERT INTO epms.evento_speakers (
         evento_id, speaker_id, estado, estado_motivo,
         responsable_id, responsable_texto,
@@ -1292,7 +1327,7 @@ BEGIN
         v_memb_per.responsable_id, v_memb_per.responsable_texto,
         v_memb_per.proximo_seguimiento_at, v_memb_per.proximo_seguimiento_nota,
         v_memb_per.requiere_viaticos, v_memb_per.viaticos_nota, v_memb_per.pista_espacio,
-        v_memb_per.notas_internas, v_memb_per.datos_prospeccion, v_memb_per.toolkit_slug
+        v_memb_per.notas_internas, v_memb_per.datos_prospeccion, v_slug_per
       );
     ELSE
       v_estado_decision := NULL;
@@ -1312,6 +1347,14 @@ BEGIN
         THEN v_memb_gan.notas_internas
         ELSE v_memb_gan.notas_internas || E'\n' || v_memb_per.notas_internas
       END;
+
+      -- Liberar slug del perdedor si el ganador lo va a heredar
+      IF v_memb_gan.toolkit_slug IS NULL AND v_slug_per IS NOT NULL THEN
+        UPDATE epms.evento_speakers
+        SET toolkit_slug = NULL
+        WHERE evento_id = v_memb_per.evento_id
+          AND speaker_id = p_perdedor;
+      END IF;
 
       UPDATE epms.evento_speakers es SET
         estado = CASE
@@ -1350,20 +1393,18 @@ BEGIN
         datos_prospeccion = CASE
           WHEN es.datos_prospeccion IS NULL THEN v_memb_per.datos_prospeccion
           ELSE es.datos_prospeccion
+        END,
+        toolkit_slug = CASE
+          WHEN es.toolkit_slug IS NULL THEN v_slug_per
+          ELSE es.toolkit_slug
         END
       WHERE es.evento_id = v_memb_per.evento_id
         AND es.speaker_id = p_ganador;
+
+      DELETE FROM epms.evento_speakers
+      WHERE evento_id = v_memb_per.evento_id
+        AND speaker_id = p_perdedor;
     END IF;
-
-    -- Re-point gestiones del evento hacia el ganador
-    UPDATE epms.evento_speaker_gestiones
-    SET speaker_id = p_ganador
-    WHERE evento_id = v_memb_per.evento_id
-      AND speaker_id = p_perdedor;
-
-    DELETE FROM epms.evento_speakers
-    WHERE evento_id = v_memb_per.evento_id
-      AND speaker_id = p_perdedor;
   END LOOP;
 
   -- Gestiones huérfanas (sin membresía residual) también re-apuntan
@@ -1474,6 +1515,7 @@ BEGIN
   END IF;
 
   RETURN jsonb_build_object(
+    'ok', true,
     'ganador_id', p_ganador,
     'perdedor_id', p_perdedor,
     'campos_aplicados', to_jsonb(v_campos_aplicados),

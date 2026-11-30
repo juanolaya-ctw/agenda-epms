@@ -23,6 +23,10 @@ import {
   textoActividadMerge,
   textoActividadTallyAceptado,
 } from '../src/lib/tallyRevision'
+import {
+  colapsarCambiosMerge,
+  mergeActividadTimeline,
+} from '../src/lib/actividadTimeline'
 import { generarToolkitSlug } from '../src/lib/toolkitSlug'
 
 describe('construirDiff', () => {
@@ -157,6 +161,62 @@ describe('Actividad merge y tally aceptado', () => {
     assert.match(t, /aceptado por Alex/)
     assert.equal(labelOrigenActividad('merge'), 'Fusión')
     assert.equal(labelCampoActividad('fusion'), 'Fusión')
+  })
+
+  it('colapsa filas merge del mismo instante en un ítem', () => {
+    const ts = '2026-11-30T12:00:00.000Z'
+    const base = {
+      speaker_id: 'sp-1',
+      evento_id: null as string | null,
+      valor_anterior: null,
+      valor_nuevo: null,
+      actor_id: 'u-1',
+      tally_envio_id: null as string | null,
+      created_at: ts,
+    }
+    const cambios = [
+      {
+        ...base,
+        id: 'c1',
+        ambito: 'speaker' as const,
+        campo: 'cargo',
+        origen: 'merge' as const,
+      },
+      {
+        ...base,
+        id: 'c2',
+        ambito: 'merge' as const,
+        campo: 'fusion',
+        origen: 'merge' as const,
+        valor_anterior: { id: 'lose' },
+        valor_nuevo: { ganador_id: 'sp-1' },
+      },
+      {
+        ...base,
+        id: 'c3',
+        ambito: 'speaker' as const,
+        campo: 'empresa',
+        origen: 'merge' as const,
+      },
+      {
+        ...base,
+        id: 'c4',
+        speaker_id: 'sp-1',
+        ambito: 'speaker' as const,
+        campo: 'cargo',
+        origen: 'edicion_equipo' as const,
+        created_at: '2026-11-30T11:00:00.000Z',
+      },
+    ]
+    const colapsados = colapsarCambiosMerge(cambios)
+    assert.equal(colapsados.length, 2)
+    assert.equal(colapsados.find((c) => c.origen === 'merge')?.campo, 'fusion')
+    const items = mergeActividadTimeline(cambios, [])
+    const merges = items.filter(
+      (i) => i.kind === 'cambio' && i.cambio.origen === 'merge',
+    )
+    assert.equal(merges.length, 1)
+    assert.equal(merges[0]?.cambio.campo, 'fusion')
   })
 })
 

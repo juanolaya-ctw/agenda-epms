@@ -123,11 +123,15 @@ BEGIN
     (SELECT email FROM epms.speakers WHERE id=s_d2)='test.qa.tally.doble@example.invalid'
     AND (SELECT email FROM epms.speakers WHERE id=s_d1) IS NULL, 'ok';
 
-  -- (f) email_otra_persona → rechazar
+  -- (f) email_otra_persona → no fill; rechazar deja cargo null
+  INSERT INTO qa_res(caso, ok, detalle) SELECT 'f cargo email speaker null pre',
+    cargo IS NULL, coalesce(cargo, 'null') FROM epms.speakers WHERE id=s_ema;
   r := epms.registrar_tally_envio('qa6:f', 'formQA-A', ea, 'sub-f', now(), '{"qa":true}',
     '{"nombre":"TEST QA Tally PersonaB","email":"test.qa.tally.persona-a@example.invalid","cargo":"X"}', '[]', null, 'procesar');
   INSERT INTO qa_res(caso, ok, detalle) VALUES ('f email_otra_persona ambigua',
     r->>'estado'='pendiente_revision' AND r->>'razon'='email_otra_persona', r::text);
+  INSERT INTO qa_res(caso, ok, detalle) SELECT 'f cargo sigue null post registrar',
+    cargo IS NULL, coalesce(cargo, 'null') FROM epms.speakers WHERE id=s_ema;
   r2 := epms._resolver_tally_envio_core(actor, (r->>'envio_id')::uuid, 'rechazar', null, '[]'::jsonb, null, null);
   INSERT INTO qa_res(caso, ok, detalle) SELECT 'f rechazado sin cambios',
     (SELECT estado FROM epms.tally_envios WHERE clave='qa6:f')='rechazado'
@@ -175,18 +179,23 @@ BEGIN
     INSERT INTO qa_res(caso, ok, detalle) VALUES ('i wrapper sin auth no_autorizado', SQLERRM LIKE '%no_autorizado%', SQLERRM);
   END;
 
-  -- (j) fusión
+  -- (j) fusión + toolkit_slug (colisión e herencia)
   INSERT INTO epms.speakers (nombre, fuente) VALUES ('TEST QA Tally Win', 'admin_manual') RETURNING id INTO s_win;
   INSERT INTO epms.speakers (nombre, fuente) VALUES ('TEST QA Tally Lose', 'admin_manual') RETURNING id INTO s_lose;
-  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado) VALUES (ea, s_win, 'CONTACTADO');
-  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado) VALUES (ea, s_lose, 'PENDIENTE_CONTACTAR');
-  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado) VALUES (eb, s_lose, 'PENDIENTE_CONTACTAR');
+  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado, toolkit_slug)
+  VALUES (ea, s_win, 'CONTACTADO', NULL);
+  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado, toolkit_slug)
+  VALUES (ea, s_lose, 'PENDIENTE_CONTACTAR', 'slug-lose-a-aaaaaa');
+  INSERT INTO epms.evento_speakers (evento_id, speaker_id, estado, toolkit_slug)
+  VALUES (eb, s_lose, 'PENDIENTE_CONTACTAR', 'slug-lose-b-bbbbbb');
   INSERT INTO epms.evento_speaker_gestiones (evento_id, speaker_id, tipo, nota, ocurrida_at, creado_por)
-  VALUES (ea, s_win, 'otro', 'g-win', now(), NULL), (ea, s_lose, 'otro', 'g-lose', now(), NULL);
+  VALUES (ea, s_win, 'otro', 'g-win', now(), NULL), (ea, s_lose, 'otro', 'g-lose', now(), NULL),
+         (eb, s_lose, 'otro', 'g-lose-b', now(), NULL);
   INSERT INTO epms.tally_envios (clave, estado, speaker_id, evento_id, campos, respuestas, payload_raw)
   VALUES ('qa6:j-env', 'aceptado', s_lose, eb, '{}', '[]', '{}');
   r := epms._fusionar_speakers_core(actor, s_win, s_lose, '[]'::jsonb, NULL);
-  INSERT INTO qa_res(caso, ok, detalle) VALUES ('j fusión ok', (r->>'ok')::boolean, r::text);
+  INSERT INTO qa_res(caso, ok, detalle) VALUES ('j fusión ok',
+    (r->>'ok')::boolean IS TRUE AND r->>'ganador_id' = s_win::text, r::text);
   INSERT INTO qa_res(caso, ok, detalle) VALUES ('j perdedor borrado',
     NOT EXISTS (SELECT 1 FROM epms.speakers WHERE id=s_lose), 'ok');
   INSERT INTO qa_res(caso, ok, detalle) SELECT 'j membresía B en ganador + merge row',
@@ -195,6 +204,14 @@ BEGIN
   INSERT INTO qa_res(caso, ok, detalle) SELECT 'j una membresía en A',
     (SELECT count(*) FROM epms.evento_speakers WHERE evento_id=ea AND speaker_id=s_win)=1
     AND (SELECT estado FROM epms.evento_speakers WHERE evento_id=ea AND speaker_id=s_win)='CONTACTADO', 'ok';
+  INSERT INTO qa_res(caso, ok, detalle) SELECT 'j slug B transferido (sin colisión)',
+    (SELECT toolkit_slug FROM epms.evento_speakers WHERE evento_id=eb AND speaker_id=s_win)='slug-lose-b-bbbbbb',
+    (SELECT toolkit_slug FROM epms.evento_speakers WHERE evento_id=eb AND speaker_id=s_win);
+  INSERT INTO qa_res(caso, ok, detalle) SELECT 'j slug A heredado (ganador null)',
+    (SELECT toolkit_slug FROM epms.evento_speakers WHERE evento_id=ea AND speaker_id=s_win)='slug-lose-a-aaaaaa',
+    (SELECT toolkit_slug FROM epms.evento_speakers WHERE evento_id=ea AND speaker_id=s_win);
+  INSERT INTO qa_res(caso, ok, detalle) SELECT 'j gestiones B en ganador',
+    (SELECT count(*) FROM epms.evento_speaker_gestiones WHERE evento_id=eb AND speaker_id=s_win)=1, 'ok';
 
   -- bloqueo fusion
   BEGIN
@@ -218,9 +235,9 @@ BEGIN
     AND NOT has_function_privilege('service_role', 'epms._tally_procesar_envio(uuid, text)', 'EXECUTE')
     AND has_function_privilege('service_role', 'epms.registrar_tally_envio(text, text, uuid, text, timestamptz, jsonb, jsonb, jsonb, text, text)', 'EXECUTE'), 'ok');
 
-  -- (l) agenda_publica no incluye TEST (sin sesion_speakers)
-  INSERT INTO qa_res(caso, ok, detalle) VALUES ('l agenda_publica sin TEST',
-    position('TEST QA Tally' in coalesce(epms.agenda_publica(ea, NULL, NULL)::text, '')) = 0, 'ok');
+  -- (l) agenda_publica: sin sesiones TEST (el nombre del evento TEST sí aparece en evento.nombre)
+  INSERT INTO qa_res(caso, ok, detalle) VALUES ('l agenda_publica sin sesiones TEST',
+    jsonb_array_length(coalesce(epms.agenda_publica(ea, NULL, NULL)->'sesiones', '[]'::jsonb)) = 0, 'ok');
 
   -- (m) limpieza
   DELETE FROM epms.eventos WHERE id IN (ea, eb);
