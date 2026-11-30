@@ -1,40 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Eye,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import {
   FileSpreadsheet,
-  Flag,
-  Link,
-  NotebookPen,
+  Loader2,
   Pencil,
-  Trash2,
-  UserMinus,
   UserPlus,
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { useWorkspace } from '@/contexts/WorkspaceContext'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import type { DeferredSelectOption } from '@/components/DeferredSelect'
 import {
   actualizarEstadoEventoSpeaker,
   actualizarMembresiaEventoSpeaker,
@@ -51,33 +44,20 @@ import {
 import {
   ESTADO_LABELS,
   EVENTO_SPEAKER_ESTADOS,
-  isEventoSpeakerEstado,
   type EventoSpeakerEstado,
 } from '@/lib/eventoSpeakerEstado'
-import {
-  timestampAYmdBogota,
-  ymdATimestampBogota,
-} from '@/lib/bogotaDate'
+import { timestampAYmdBogota, ymdATimestampBogota } from '@/lib/bogotaDate'
 import { listarUltimasGestionesEvento } from '@/hooks/useGestionesData'
-import { filaSinGestiones, type UltimaGestionResumen } from '@/lib/gestionResumen'
+import type { UltimaGestionResumen } from '@/lib/gestionResumen'
 import { GESTION_TIPO_LABELS } from '@/lib/gestionTipos'
-import { filaPasaProspeccion } from '@/lib/prospeccionFiltros'
-import { EMAIL_RE } from '@/lib/speakerEmail'
-import { InlineText } from '@/components/InlineText'
 import { ReportarRequestDialog } from '@/components/requests/ReportarRequestDialog'
 import {
   TableFilters,
-  filaPasaFiltros,
   type FiltroActivo,
   type FiltroColumna,
 } from '@/components/table-filters/TableFilters'
 import { useNavigate } from 'react-router-dom'
 import { contarPendientesEvento } from '@/hooks/useRevisionesData'
-import {
-  cargarInsumosProcedenciaListado,
-  origenesFichaPorSpeaker,
-} from '@/hooks/useProcedenciaData'
-import type { OrigenFichaLabel } from '@/lib/procedencia'
 import { AsociarSpeakerDialog } from './AsociarSpeakerDialog'
 import { AltaRapidaProspectoDialog } from './AltaRapidaProspectoDialog'
 import { ImportSpeakersDialog } from './ImportSpeakersDialog'
@@ -89,15 +69,8 @@ import { NuevaPropiedadDialog } from './NuevaPropiedadDialog'
 import { EliminarSpeakerDialog } from './EliminarSpeakerDialog'
 import { ColumnOrderPopover } from './ColumnOrderPopover'
 import {
-  FuenteBadge,
-  iniciales,
-  resumenValor,
-  toolkitUrl,
-} from './speakerUtils'
-import {
   FUENTES_SPEAKER,
   ORIGEN_FICHA_FILTRO,
-  getValSpeaker,
   opcionesResponsable,
   opcionesUnicas,
   propiedadFiltroColumna,
@@ -114,10 +87,22 @@ import {
   saveHiddenColumns,
   visibleColumnIds,
 } from './speakersColumnOrder'
+import { filtrarSpeakersTabla } from './filtrarSpeakersTabla'
+import { useOrigenFichaListado } from './useOrigenFichaListado'
+import {
+  CELL_EMAIL,
+  CELL_URL,
+  RESPONSABLE_NONE,
+  RESPONSABLE_OTRO,
+  SpeakerTableRow,
+  toStr,
+  type CampoTexto,
+  type SpeakerRowActions,
+} from './SpeakerTableRow'
 import { cn } from '@/lib/utils'
 
-const RESPONSABLE_NONE = '__none__'
-const RESPONSABLE_OTRO = '__otro__'
+const ROW_ESTIMATE_PX = 48
+const ROW_OVERSCAN = 10
 
 type SpeakersTableProps = {
   eventoId: string
@@ -125,65 +110,28 @@ type SpeakersTableProps = {
   readOnly?: boolean
 }
 
-type CampoTexto = Extract<
-  keyof SpeakerEditable,
-  | 'nombre'
-  | 'cargo'
-  | 'empresa'
-  | 'pais'
-  | 'email'
-  | 'telefono'
-  | 'linkedin_url'
-  | 'ciudad'
-  | 'tipo_documento'
-  | 'numero_documento'
-  | 'email_secundario'
->
-
-const emailOpcional = (v: string) => v === '' || EMAIL_RE.test(v)
-
-function toStr(v: unknown): string {
-  return v == null ? '' : String(v)
-}
-
-/** Ancho fijo + overflow: max-w solo no basta en tablas con whitespace-nowrap. */
-const CELL_URL = 'w-[160px] max-w-[160px] overflow-hidden'
-const CELL_EMAIL = 'w-[180px] max-w-[180px] overflow-hidden'
-
-function Truncated({
-  value,
-  className,
-}: {
-  value: string
-  className?: string
-}) {
-  const text = value || '—'
-  return (
-    <span
-      className={cn('block min-w-0 truncate', className)}
-      title={value || undefined}
-    >
-      {text}
-    </span>
-  )
-}
-
 function ChipToggle({
   active,
   onClick,
   label,
+  disabled,
+  title,
 }: {
   active: boolean
   onClick: () => void
   label: string
+  disabled?: boolean
+  title?: string
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
+      disabled={disabled}
+      title={title}
       className={cn(
-        'rounded-md border px-2 py-0.5 text-xs transition-colors',
+        'rounded-md border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         active
           ? 'border-primary bg-primary text-primary-foreground'
           : 'border-border bg-background text-muted-foreground hover:bg-muted',
@@ -202,6 +150,10 @@ function headClassName(columnId: string): string | undefined {
   return undefined
 }
 
+function markExists(name: string): boolean {
+  return performance.getEntriesByName(name, 'mark').length > 0
+}
+
 export function SpeakersTable({
   eventoId,
   readOnly = false,
@@ -218,8 +170,10 @@ export function SpeakersTable({
     valoresPorSpeaker,
     toolkitBaseUrl,
     loading,
+    refreshing,
     error,
     refetch,
+    patchSpeakerLocal,
   } = useSpeakersData(eventoId)
   const [busqueda, setBusqueda] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -263,12 +217,24 @@ export function SpeakersTable({
   const [responsableOtroDraft, setResponsableOtroDraft] = useState<
     Record<string, string>
   >({})
-  /** Drafts locales del date picker (no escribir a medias). */
-  const [seguimientoDraft, setSeguimientoDraft] = useState<
-    Record<string, string>
-  >({})
+
+  // Las cargas secundarias arrancan después de la primera respuesta de
+  // speakers (el latch no vuelve a false en refetch).
+  const [secundariosListos, setSecundariosListos] = useState(false)
+  useEffect(() => {
+    if (!loading) setSecundariosListos(true)
+  }, [loading])
+
+  const {
+    idsKey: speakerIdsKey,
+    origenFichaMap,
+    origenFichaListo,
+    origenLabel,
+    marcarOrigenPendiente,
+  } = useOrigenFichaListado(speakers, 'evento', secundariosListos)
 
   useEffect(() => {
+    if (!secundariosListos || readOnly) return
     let cancelled = false
     void listarUsuariosAgenda()
       .then((rows) => {
@@ -280,13 +246,14 @@ export function SpeakersTable({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [secundariosListos, readOnly])
 
   useEffect(() => {
     if (!esAgenda || readOnly) {
       setPendientesTally(0)
       return
     }
+    if (!secundariosListos) return
     let cancelled = false
     void contarPendientesEvento(eventoId)
       .then((n) => {
@@ -298,61 +265,28 @@ export function SpeakersTable({
     return () => {
       cancelled = true
     }
-  }, [eventoId, esAgenda, readOnly, loading])
-
-  const [origenFichaMap, setOrigenFichaMap] = useState<
-    Record<string, OrigenFichaLabel | null>
-  >({})
-
-  useEffect(() => {
-    if (loading || speakers.length === 0) {
-      setOrigenFichaMap({})
-      return
-    }
-    let cancelled = false
-    const ids = speakers.map((s) => s.id)
-    void cargarInsumosProcedenciaListado(ids)
-      .then((insumos) => {
-        if (cancelled) return
-        const aceptado: Record<string, string | null> = {}
-        for (const sp of speakers) {
-          aceptado[sp.id] = sp.tally_envio_aceptado_id
-        }
-        setOrigenFichaMap(
-          origenesFichaPorSpeaker({
-            speakers,
-            cambios: insumos.cambios,
-            envios: insumos.envios,
-            modo: 'evento',
-            aceptadoPorSpeaker: aceptado,
-          }),
-        )
-      })
-      .catch(() => {
-        if (!cancelled) setOrigenFichaMap({})
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [speakers, loading])
+  }, [eventoId, esAgenda, readOnly, secundariosListos, speakerIdsKey])
 
   const [ultimasGestionesOk, setUltimasGestionesOk] = useState(true)
+  const [ultimasGestionesCargadas, setUltimasGestionesCargadas] =
+    useState(false)
   const ultimasGestionesGen = useRef(0)
 
-  const cargarUltimasGestiones = () => {
+  const cargarUltimasGestiones = useCallback(() => {
     if (!esAgenda) {
       ultimasGestionesGen.current += 1
       setUltimasGestiones(new Map())
       setUltimasGestionesOk(true)
+      setUltimasGestionesCargadas(true)
       return
     }
     const gen = ++ultimasGestionesGen.current
-    const eventoIdAlCargar = eventoId
-    void listarUltimasGestionesEvento(eventoIdAlCargar)
+    void listarUltimasGestionesEvento(eventoId)
       .then((map) => {
         if (gen !== ultimasGestionesGen.current) return
         setUltimasGestiones(map)
         setUltimasGestionesOk(true)
+        setUltimasGestionesCargadas(true)
       })
       .catch((err) => {
         if (gen !== ultimasGestionesGen.current) return
@@ -363,24 +297,36 @@ export function SpeakersTable({
         )
         setUltimasGestiones(new Map())
         setUltimasGestionesOk(false)
+        setUltimasGestionesCargadas(true)
         setChipSinGestiones(false)
       })
-  }
+  }, [esAgenda, eventoId])
 
   useEffect(() => {
+    setUltimasGestionesCargadas(false)
+  }, [eventoId])
+
+  useEffect(() => {
+    if (!secundariosListos) return
     cargarUltimasGestiones()
     return () => {
       ultimasGestionesGen.current += 1
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventoId, esAgenda, loading])
+  }, [cargarUltimasGestiones, secundariosListos])
 
-  // Tras refetch, re-sincroniza el speaker del perfil abierto.
+  const ultimasGestionesListas = ultimasGestionesCargadas && ultimasGestionesOk
+
+  // Tras refetch / parche local, re-sincroniza el speaker del perfil abierto.
   useEffect(() => {
     if (!activo) return
     const fresh = speakers.find((s) => s.id === activo.id)
     if (fresh) setActivo(fresh)
   }, [speakers]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const propiedadesPorId = useMemo(
+    () => new Map(propiedades.map((p) => [p.id, p])),
+    [propiedades],
+  )
 
   const defaultOrder = useMemo(
     () => defaultSpeakersColumnOrder(propiedades.map((p) => p.id)),
@@ -476,21 +422,22 @@ export function SpeakersTable({
   }, [speakers, propiedades])
 
   // Overrides optimistas para edición inline (no se hace refetch por celda).
-  // Campos base: key = speakerId. Propiedades custom: key = `${speakerId}:${propId}`.
+  // Campos base y propiedades custom: key externa = speakerId.
   const [fieldOverrides, setFieldOverrides] = useState<
     Record<string, Partial<Record<CampoTexto, string>>>
   >({})
-  const [valorOverrides, setValorOverrides] = useState<Record<string, unknown>>(
-    {},
-  )
+  const [valorOverrides, setValorOverrides] = useState<
+    Record<string, Record<string, unknown>>
+  >({})
 
-  function membresiaActual(
-    sp: Speaker,
-  ): Speaker & MembresiaProspeccionPatch {
-    const ov = membresiaOverrides[sp.id]
-    if (!ov) return sp
-    return { ...sp, ...ov }
-  }
+  const membresiaActual = useCallback(
+    (sp: Speaker): Speaker & MembresiaProspeccionPatch => {
+      const ov = membresiaOverrides[sp.id]
+      if (!ov) return sp
+      return { ...sp, ...ov }
+    },
+    [membresiaOverrides],
+  )
 
   async function guardarMembresia(
     sp: Speaker,
@@ -524,12 +471,6 @@ export function SpeakersTable({
     })
   }
 
-  function campoActual(sp: Speaker, campo: CampoTexto): string {
-    const ov = fieldOverrides[sp.id]?.[campo]
-    if (ov !== undefined) return ov
-    return toStr(sp[campo])
-  }
-
   async function guardarCampo(sp: Speaker, campo: CampoTexto, valor: string) {
     const previo = toStr(sp[campo])
     setFieldOverrides((prev) => ({
@@ -551,8 +492,8 @@ export function SpeakersTable({
   }
 
   function valorActual(speakerId: string, propId: string): unknown {
-    const key = `${speakerId}:${propId}`
-    if (key in valorOverrides) return valorOverrides[key]
+    const ov = valorOverrides[speakerId]
+    if (ov && propId in ov) return ov[propId]
     return valoresPorSpeaker[speakerId]?.[propId]
   }
 
@@ -561,13 +502,18 @@ export function SpeakersTable({
     propId: string,
     valor: unknown,
   ) {
-    const key = `${speakerId}:${propId}`
     const previo = valorActual(speakerId, propId)
-    setValorOverrides((prev) => ({ ...prev, [key]: valor }))
+    setValorOverrides((prev) => ({
+      ...prev,
+      [speakerId]: { ...prev[speakerId], [propId]: valor },
+    }))
     try {
       await guardarValorPropiedad(speakerId, propId, valor)
     } catch (err) {
-      setValorOverrides((prev) => ({ ...prev, [key]: previo }))
+      setValorOverrides((prev) => ({
+        ...prev,
+        [speakerId]: { ...prev[speakerId], [propId]: previo },
+      }))
       toast.error(
         `No se pudo guardar: ${err instanceof Error ? err.message : String(err)}`,
       )
@@ -575,71 +521,142 @@ export function SpeakersTable({
     }
   }
 
-  const filtrados = useMemo(() => {
-    const term = busqueda.trim().toLowerCase()
-    const responsableFiltro =
-      filtros.find((f) => f.campo === '_responsable')?.valor ?? null
-    const filtrosSinResponsable = filtros.filter(
-      (f) => f.campo !== '_responsable',
-    )
-    return speakers.filter((sp) => {
-      const row = membresiaActual(sp)
-      if (
-        term &&
-        ![sp.nombre, sp.cargo, sp.empresa, sp.email]
-          .filter(Boolean)
-          .some((campo) => campo!.toLowerCase().includes(term))
-      ) {
-        return false
-      }
-      if (
-        !filaPasaProspeccion(
-          {
-            email: sp.email,
-            estadoEnEvento: sp.estadoEnEvento,
-            proximo_seguimiento_at: row.proximo_seguimiento_at ?? null,
-            responsable_id: row.responsable_id ?? null,
-            responsable_texto: row.responsable_texto ?? null,
-          },
-          {
-            estados: estadosFiltro,
-            pendientesHoy: chipPendientesHoy,
-            vencidos: chipVencidos,
-            sinEmail: chipSinEmail,
-            responsableKey:
-              typeof responsableFiltro === 'string' ? responsableFiltro : null,
-          },
+  function cambiarEstado(sp: Speaker, estado: EventoSpeakerEstado) {
+    const previo = sp.estadoEnEvento
+    if (previo === estado) return
+    patchSpeakerLocal(sp.id, { estadoEnEvento: estado })
+    void (async () => {
+      try {
+        const result = await actualizarEstadoEventoSpeaker(
+          eventoId,
+          sp.id,
+          estado,
         )
-      ) {
-        return false
+        if (!result.ok) {
+          patchSpeakerLocal(sp.id, { estadoEnEvento: previo })
+          toast.error(
+            'No se pudo actualizar: el speaker no está asociado a este evento.',
+          )
+        }
+      } catch (err) {
+        patchSpeakerLocal(sp.id, { estadoEnEvento: previo })
+        toast.error(
+          `No se pudo actualizar estado: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        )
       }
-      if (
-        chipSinGestiones &&
-        ultimasGestionesOk &&
-        !filaSinGestiones(sp.id, ultimasGestiones)
-      ) {
-        return false
-      }
-      return filaPasaFiltros((campo) => {
-        if (campo === '_origen_ficha') return origenFichaMap[sp.id] ?? null
-        return getValSpeaker(row, campo, valoresPorSpeaker)
-      }, filtrosSinResponsable)
+    })()
+  }
+
+  function salirModoOtro(speakerId: string) {
+    setResponsableOtroLocal((prev) => {
+      if (!prev.has(speakerId)) return prev
+      const next = new Set(prev)
+      next.delete(speakerId)
+      return next
     })
-  }, [
-    speakers,
-    busqueda,
-    filtros,
-    valoresPorSpeaker,
-    estadosFiltro,
-    chipPendientesHoy,
-    chipVencidos,
-    chipSinEmail,
-    chipSinGestiones,
-    ultimasGestiones,
-    ultimasGestionesOk,
-    membresiaOverrides,
-    origenFichaMap,
-  ])
+    setResponsableOtroDraft((prev) => {
+      if (!(speakerId in prev)) return prev
+      const next = { ...prev }
+      delete next[speakerId]
+      return next
+    })
+  }
+
+  function cambiarResponsable(sp: Speaker, v: string) {
+    const m = membresiaActual(sp)
+    if (v === RESPONSABLE_NONE) {
+      salirModoOtro(sp.id)
+      void guardarMembresia(sp, {
+        responsable_id: null,
+        responsable_texto: null,
+      })
+      return
+    }
+    if (v === RESPONSABLE_OTRO) {
+      setResponsableOtroLocal((prev) => new Set(prev).add(sp.id))
+      setResponsableOtroDraft((prev) => ({
+        ...prev,
+        [sp.id]: m.responsable_texto?.trim() ?? '',
+      }))
+      // No persiste '' : el input aparece en local hasta que haya texto.
+      return
+    }
+    salirModoOtro(sp.id)
+    const user = usuariosAgenda.find((u) => u.id === v)
+    void guardarMembresia(sp, {
+      responsable_id: v,
+      responsable_texto: user?.nombre ?? null,
+    })
+  }
+
+  async function guardarResponsableOtro(sp: Speaker, texto: string) {
+    const trimmed = texto.trim()
+    setResponsableOtroDraft((prev) => ({
+      ...prev,
+      [sp.id]: trimmed,
+    }))
+    if (!trimmed) {
+      // No guarda cadena vacía; solo draft local.
+      return
+    }
+    await guardarMembresia(sp, {
+      responsable_id: null,
+      responsable_texto: trimmed,
+    })
+  }
+
+  function commitSeguimiento(sp: Speaker, committed: string, next: string) {
+    if (next === committed) return
+    if (next === '') {
+      void guardarMembresia(sp, { proximo_seguimiento_at: null })
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) {
+      // Fecha incompleta: no escribe null ni basura; el input revierte su draft.
+      return
+    }
+    void guardarMembresia(sp, {
+      proximo_seguimiento_at: ymdATimestampBogota(next),
+    })
+  }
+
+  const filtrados = useMemo(
+    () =>
+      filtrarSpeakersTabla({
+        speakers,
+        resolveRow: membresiaActual,
+        busqueda,
+        filtros,
+        valoresPorSpeaker,
+        estadosFiltro,
+        chipPendientesHoy,
+        chipVencidos,
+        chipSinEmail,
+        chipSinGestiones,
+        ultimasGestiones,
+        ultimasGestionesListas,
+        origenFichaMap,
+        origenFichaListo,
+      }),
+    [
+      speakers,
+      membresiaActual,
+      busqueda,
+      filtros,
+      valoresPorSpeaker,
+      estadosFiltro,
+      chipPendientesHoy,
+      chipVencidos,
+      chipSinEmail,
+      chipSinGestiones,
+      ultimasGestiones,
+      ultimasGestionesListas,
+      origenFichaMap,
+      origenFichaListo,
+    ],
+  )
 
   const totalCols = columnIds.length
 
@@ -668,10 +685,117 @@ export function SpeakersTable({
     }
   }
 
+  const actionsRef = useRef<SpeakerRowActions>(
+    null as unknown as SpeakerRowActions,
+  )
+  useLayoutEffect(() => {
+    actionsRef.current = {
+      abrirPerfil: abrirEditar,
+      guardarCampo,
+      guardarValor,
+      guardarMembresia,
+      cambiarEstado,
+      cambiarResponsable,
+      guardarResponsableOtro,
+      commitSeguimiento,
+      copiarToolkit: (url) => void copiarToolkit(url),
+      registrarGestion: setGestionSpeaker,
+      desasociar: setSpeakerADesasociar,
+      eliminar: setSpeakerAEliminar,
+      reportar: setSpeakerAReportar,
+    }
+  })
+
+  const responsableOpciones = useMemo<DeferredSelectOption[]>(
+    () => [
+      { value: RESPONSABLE_NONE, label: 'Sin responsable' },
+      ...usuariosAgenda.map((u) => ({
+        value: u.id,
+        label: u.nombre || 'Sin nombre',
+      })),
+      { value: RESPONSABLE_OTRO, label: 'Otro…' },
+    ],
+    [usuariosAgenda],
+  )
+  const nombreUsuarioPorId = useMemo(
+    () => new Map(usuariosAgenda.map((u) => [u.id, u.nombre])),
+    [usuariosAgenda],
+  )
+
+  function ultimaGestionLabel(speakerId: string): string {
+    if (!esAgenda) return ''
+    if (!ultimasGestionesCargadas) return '…'
+    const u = ultimasGestiones.get(speakerId)
+    return u
+      ? `${timestampAYmdBogota(u.ocurrida_at) ?? '—'} · ${GESTION_TIPO_LABELS[u.tipo]}`
+      : ''
+  }
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const getItemKey = useCallback(
+    (index: number) => filtrados[index]?.id ?? index,
+    [filtrados],
+  )
+  const rowVirtualizer = useVirtualizer({
+    count: filtrados.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_ESTIMATE_PX,
+    overscan: ROW_OVERSCAN,
+    getItemKey,
+  })
+  const virtualItems = rowVirtualizer.getVirtualItems()
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0]!.start : 0
+  const paddingBottom =
+    virtualItems.length > 0
+      ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1]!.end
+      : 0
+
+  // Solo búsqueda / filtros / chips vuelven arriba (abrir el perfil no).
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [
+    busqueda,
+    filtros,
+    estadosFiltro,
+    chipPendientesHoy,
+    chipVencidos,
+    chipSinEmail,
+    chipSinGestiones,
+  ])
+
+  const primerasFilasMedidas = useRef(false)
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    if (primerasFilasMedidas.current || virtualItems.length === 0) return
+    primerasFilasMedidas.current = true
+    requestAnimationFrame(() => {
+      performance.mark('speakers-first-rows')
+      const desde = markExists('speakers-received')
+        ? 'speakers-received'
+        : markExists('speakers-load-start')
+          ? 'speakers-load-start'
+          : null
+      if (!desde) return
+      try {
+        performance.measure('speakers-first-rows-paint', desde, 'speakers-first-rows')
+        const m = performance
+          .getEntriesByName('speakers-first-rows-paint')
+          .at(-1)
+        if (m) {
+          console.info(
+            `[speakers] primeras filas ${Math.round(m.duration)}ms desde ${desde}`,
+          )
+        }
+      } catch {
+        /* mark missing */
+      }
+    })
+  }, [virtualItems.length])
+
   function renderHead(columnId: string) {
     const propId = propiedadIdFromColumn(columnId)
     if (propId) {
-      const prop = propiedades.find((p) => p.id === propId)
+      const prop = propiedadesPorId.get(propId)
       if (!prop) return null
       return (
         <TableHead key={columnId} className="whitespace-nowrap">
@@ -702,783 +826,6 @@ export function SpeakersTable({
     )
   }
 
-  function renderCell(columnId: string, sp: Speaker) {
-    const propId = propiedadIdFromColumn(columnId)
-    if (propId) {
-      const prop = propiedades.find((p) => p.id === propId)
-      if (!prop) return <TableCell key={columnId} />
-      const v = valorActual(sp.id, prop.id)
-      return (
-        <TableCell
-          key={columnId}
-          className="w-[160px] max-w-[160px] overflow-hidden text-xs text-muted-foreground"
-        >
-          {prop.tipo === 'checkbox' ? (
-            <Checkbox
-              aria-label={prop.nombre}
-              checked={v === true || v === 'true'}
-              disabled={readOnly}
-              onCheckedChange={
-                readOnly
-                  ? undefined
-                  : (checked) => void guardarValor(sp.id, prop.id, checked === true)
-              }
-            />
-          ) : prop.tipo === 'texto' ? (
-            readOnly ? (
-              <Truncated value={toStr(v)} />
-            ) : (
-              <div className="min-w-0 max-w-[160px]">
-                <InlineText
-                  value={toStr(v)}
-                  onSave={(next) => guardarValor(sp.id, prop.id, next)}
-                />
-              </div>
-            )
-          ) : prop.tipo === 'fecha' ? (
-            readOnly ? (
-              <Truncated value={toStr(v)} />
-            ) : (
-              <Input
-                type="date"
-                value={toStr(v)}
-                onChange={(e) => void guardarValor(sp.id, prop.id, e.target.value)}
-                className="h-7 text-xs"
-              />
-            )
-          ) : prop.tipo === 'select' ? (
-            readOnly ? (
-              <Truncated value={toStr(v)} />
-            ) : (
-              <Select
-                value={toStr(v)}
-                onValueChange={(next) => void guardarValor(sp.id, prop.id, next)}
-              >
-                <SelectTrigger className="h-7 text-xs">
-                  <SelectValue placeholder="—" />
-                </SelectTrigger>
-                <SelectContent>
-                  {prop.opciones.map((opt) => (
-                    <SelectItem key={opt} value={opt}>
-                      {opt}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )
-          ) : (
-            <Truncated value={resumenValor(prop, v)} />
-          )}
-        </TableCell>
-      )
-    }
-
-    switch (columnId) {
-      case 'foto':
-        return (
-          <TableCell key={columnId}>
-            <button
-              type="button"
-              className="cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => abrirEditar(sp)}
-              aria-label={`Abrir perfil de ${sp.nombre}`}
-              title="Abrir perfil"
-            >
-              <Avatar size="sm">
-                {sp.foto_url && (
-                  <AvatarImage src={sp.foto_url} alt={sp.nombre} />
-                )}
-                <AvatarFallback>{iniciales(sp.nombre)}</AvatarFallback>
-              </Avatar>
-            </button>
-          </TableCell>
-        )
-      case 'foto_url':
-        return (
-          <TableCell key={columnId} className={CELL_URL}>
-            {sp.foto_url ? (
-              <a
-                href={sp.foto_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={sp.foto_url}
-                className="block min-w-0 truncate text-xs text-secondary hover:underline"
-              >
-                {sp.foto_url}
-              </a>
-            ) : (
-              <span className="text-muted-foreground">—</span>
-            )}
-          </TableCell>
-        )
-      case 'nombre':
-        return (
-          <TableCell key={columnId} className="max-w-[200px]">
-            {readOnly ? (
-              <button
-                type="button"
-                onClick={() => abrirEditar(sp)}
-                className="block max-w-full truncate text-left font-semibold hover:underline"
-                title={campoActual(sp, 'nombre') || undefined}
-              >
-                {campoActual(sp, 'nombre') || 'Sin nombre'}
-              </button>
-            ) : (
-              <div className="min-w-0 max-w-[200px]">
-                <InlineText
-                  value={campoActual(sp, 'nombre')}
-                  placeholder="Sin nombre"
-                  displayClassName="font-semibold"
-                  onSave={(v) => guardarCampo(sp, 'nombre', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'estado_evento':
-        return (
-          <TableCell key={columnId} className="min-w-[160px]">
-            {readOnly ? (
-              <span className="text-sm">
-                {sp.estadoEnEvento
-                  ? ESTADO_LABELS[sp.estadoEnEvento]
-                  : '—'}
-              </span>
-            ) : (
-              <Select
-                value={sp.estadoEnEvento ?? undefined}
-                onValueChange={(v) => {
-                  if (!isEventoSpeakerEstado(v)) return
-                  void (async () => {
-                    try {
-                      const result = await actualizarEstadoEventoSpeaker(
-                        eventoId,
-                        sp.id,
-                        v as EventoSpeakerEstado,
-                      )
-                      if (!result.ok) {
-                        toast.error(
-                          'No se pudo actualizar: el speaker no está asociado a este evento.',
-                        )
-                        return
-                      }
-                      refetch()
-                    } catch (err) {
-                      toast.error(
-                        `No se pudo actualizar estado: ${
-                          err instanceof Error ? err.message : String(err)
-                        }`,
-                      )
-                    }
-                  })()
-                }}
-              >
-                <SelectTrigger
-                  className="h-8 w-[170px]"
-                  aria-label={`Estado de ${sp.nombre}`}
-                >
-                  <SelectValue placeholder="Estado" />
-                </SelectTrigger>
-                <SelectContent>
-                  {EVENTO_SPEAKER_ESTADOS.map((e) => (
-                    <SelectItem key={e} value={e}>
-                      {ESTADO_LABELS[e]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </TableCell>
-        )
-      case 'cargo':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[160px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'cargo')} />
-            ) : (
-              <div className="min-w-0 max-w-[160px]">
-                <InlineText
-                  value={campoActual(sp, 'cargo')}
-                  onSave={(v) => guardarCampo(sp, 'cargo', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'empresa':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[160px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'empresa')} />
-            ) : (
-              <div className="min-w-0 max-w-[160px]">
-                <InlineText
-                  value={campoActual(sp, 'empresa')}
-                  onSave={(v) => guardarCampo(sp, 'empresa', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'pais':
-        return (
-          <TableCell key={columnId} className="max-w-[120px] overflow-hidden">
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'pais')} />
-            ) : (
-              <div className="min-w-0 max-w-[120px]">
-                <InlineText
-                  value={campoActual(sp, 'pais')}
-                  onSave={(v) => guardarCampo(sp, 'pais', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'email':
-        return (
-          <TableCell
-            key={columnId}
-            className={cn(CELL_EMAIL, 'text-muted-foreground')}
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'email')} />
-            ) : (
-              <div className="min-w-0 max-w-[180px]">
-                <InlineText
-                  value={campoActual(sp, 'email')}
-                  validate={emailOpcional}
-                  onSave={(v) => guardarCampo(sp, 'email', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'telefono':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[120px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'telefono')} />
-            ) : (
-              <div className="min-w-0 max-w-[120px]">
-                <InlineText
-                  value={campoActual(sp, 'telefono')}
-                  onSave={(v) => guardarCampo(sp, 'telefono', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'linkedin':
-        return (
-          <TableCell
-            key={columnId}
-            className={cn(CELL_URL, 'text-muted-foreground')}
-          >
-            {readOnly ? (
-              <Truncated
-                value={campoActual(sp, 'linkedin_url')}
-                className="text-secondary"
-              />
-            ) : (
-              <div className="min-w-0 max-w-[160px]">
-                <InlineText
-                  value={campoActual(sp, 'linkedin_url')}
-                  displayClassName="truncate text-secondary"
-                  onSave={(v) => guardarCampo(sp, 'linkedin_url', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'ciudad':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[120px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'ciudad')} />
-            ) : (
-              <div className="min-w-0 max-w-[120px]">
-                <InlineText
-                  value={campoActual(sp, 'ciudad')}
-                  onSave={(v) => guardarCampo(sp, 'ciudad', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'tipo_documento':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[100px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'tipo_documento')} />
-            ) : (
-              <div className="min-w-0 max-w-[100px]">
-                <InlineText
-                  value={campoActual(sp, 'tipo_documento')}
-                  onSave={(v) => guardarCampo(sp, 'tipo_documento', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'numero_documento':
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[120px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'numero_documento')} />
-            ) : (
-              <div className="min-w-0 max-w-[120px]">
-                <InlineText
-                  value={campoActual(sp, 'numero_documento')}
-                  onSave={(v) => guardarCampo(sp, 'numero_documento', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'email_secundario':
-        return (
-          <TableCell
-            key={columnId}
-            className={cn(CELL_EMAIL, 'text-muted-foreground')}
-          >
-            {readOnly ? (
-              <Truncated value={campoActual(sp, 'email_secundario')} />
-            ) : (
-              <div className="min-w-0 max-w-[180px]">
-                <InlineText
-                  value={campoActual(sp, 'email_secundario')}
-                  validate={emailOpcional}
-                  onSave={(v) => guardarCampo(sp, 'email_secundario', v)}
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      case 'sesiones':
-        return (
-          <TableCell key={columnId}>
-            {sp.sesionesEnEvento > 0 ? (
-              <Badge variant="secondary">
-                {sp.sesionesEnEvento} sesión
-                {sp.sesionesEnEvento === 1 ? '' : 'es'}
-              </Badge>
-            ) : (
-              <span className="text-xs text-muted-foreground">
-                Sin sesiones
-              </span>
-            )}
-          </TableCell>
-        )
-      case 'fuente':
-        return (
-          <TableCell key={columnId}>
-            <FuenteBadge fuente={sp.fuente} />
-          </TableCell>
-        )
-      case 'origen_ficha':
-        return (
-          <TableCell key={columnId} className="text-xs text-muted-foreground">
-            {origenFichaMap[sp.id] ?? '—'}
-          </TableCell>
-        )
-      case 'toolkit': {
-        const urlToolkit = toolkitUrl(toolkitBaseUrl, sp.toolkit_slug)
-        return (
-          <TableCell key={columnId}>
-            {urlToolkit ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Copiar link del toolkit de ${sp.nombre}`}
-                title="Copiar link del toolkit"
-                onClick={() => void copiarToolkit(urlToolkit)}
-              >
-                <Link />
-              </Button>
-            ) : (
-              <span
-                className="text-muted-foreground"
-                title={
-                  sp.toolkit_slug
-                    ? 'Este evento no tiene dominio de toolkit configurado'
-                    : undefined
-                }
-              >
-                —
-              </span>
-            )}
-          </TableCell>
-        )
-      }
-      case 'responsable': {
-        const m = membresiaActual(sp)
-        const enModoOtro =
-          responsableOtroLocal.has(sp.id) ||
-          (!!m.responsable_texto?.trim() && !m.responsable_id)
-        const selectValue = m.responsable_id
-          ? m.responsable_id
-          : enModoOtro
-            ? RESPONSABLE_OTRO
-            : RESPONSABLE_NONE
-        const textoLibre =
-          responsableOtroDraft[sp.id] ?? m.responsable_texto ?? ''
-        return (
-          <TableCell key={columnId} className="min-w-[180px]">
-            {readOnly ? (
-              <Truncated value={m.responsable_texto ?? ''} />
-            ) : (
-              <div className="flex min-w-0 flex-col gap-1">
-                <Select
-                  value={selectValue}
-                  onValueChange={(v) => {
-                    if (v === RESPONSABLE_NONE) {
-                      setResponsableOtroLocal((prev) => {
-                        const next = new Set(prev)
-                        next.delete(sp.id)
-                        return next
-                      })
-                      setResponsableOtroDraft((prev) => {
-                        const next = { ...prev }
-                        delete next[sp.id]
-                        return next
-                      })
-                      void guardarMembresia(sp, {
-                        responsable_id: null,
-                        responsable_texto: null,
-                      })
-                      return
-                    }
-                    if (v === RESPONSABLE_OTRO) {
-                      setResponsableOtroLocal((prev) =>
-                        new Set(prev).add(sp.id),
-                      )
-                      setResponsableOtroDraft((prev) => ({
-                        ...prev,
-                        [sp.id]: m.responsable_texto?.trim() ?? '',
-                      }))
-                      // No persiste '' : el input aparece en local hasta que haya texto.
-                      return
-                    }
-                    setResponsableOtroLocal((prev) => {
-                      const next = new Set(prev)
-                      next.delete(sp.id)
-                      return next
-                    })
-                    setResponsableOtroDraft((prev) => {
-                      const next = { ...prev }
-                      delete next[sp.id]
-                      return next
-                    })
-                    const user = usuariosAgenda.find((u) => u.id === v)
-                    void guardarMembresia(sp, {
-                      responsable_id: v,
-                      responsable_texto: user?.nombre ?? null,
-                    })
-                  }}
-                >
-                  <SelectTrigger
-                    className="h-8 w-[170px]"
-                    aria-label={`Responsable de ${sp.nombre}`}
-                  >
-                    <SelectValue placeholder="Sin responsable" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={RESPONSABLE_NONE}>
-                      Sin responsable
-                    </SelectItem>
-                    {usuariosAgenda.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.nombre || 'Sin nombre'}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value={RESPONSABLE_OTRO}>Otro…</SelectItem>
-                  </SelectContent>
-                </Select>
-                {enModoOtro && (
-                  <div className="min-w-0 max-w-[170px]">
-                    <InlineText
-                      value={textoLibre}
-                      placeholder="Nombre libre"
-                      onSave={async (texto) => {
-                        const trimmed = texto.trim()
-                        setResponsableOtroDraft((prev) => ({
-                          ...prev,
-                          [sp.id]: trimmed,
-                        }))
-                        if (!trimmed) {
-                          // No guarda cadena vacía; solo draft local.
-                          return
-                        }
-                        await guardarMembresia(sp, {
-                          responsable_id: null,
-                          responsable_texto: trimmed,
-                        })
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </TableCell>
-        )
-      }
-      case 'proximo_seguimiento': {
-        const m = membresiaActual(sp)
-        const committed = timestampAYmdBogota(m.proximo_seguimiento_at) ?? ''
-        const ymd =
-          sp.id in seguimientoDraft ? seguimientoDraft[sp.id]! : committed
-        const nota = m.proximo_seguimiento_nota?.trim() ?? ''
-
-        function commitSeguimiento(next: string) {
-          if (next === committed) {
-            setSeguimientoDraft((prev) => {
-              if (!(sp.id in prev)) return prev
-              const copy = { ...prev }
-              delete copy[sp.id]
-              return copy
-            })
-            return
-          }
-          if (next === '') {
-            void guardarMembresia(sp, { proximo_seguimiento_at: null })
-            setSeguimientoDraft((prev) => {
-              const copy = { ...prev }
-              delete copy[sp.id]
-              return copy
-            })
-            return
-          }
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) {
-            // Fecha incompleta: no escribe null ni basura; revierte draft.
-            setSeguimientoDraft((prev) => {
-              const copy = { ...prev }
-              delete copy[sp.id]
-              return copy
-            })
-            return
-          }
-          void guardarMembresia(sp, {
-            proximo_seguimiento_at: ymdATimestampBogota(next),
-          })
-          setSeguimientoDraft((prev) => {
-            const copy = { ...prev }
-            delete copy[sp.id]
-            return copy
-          })
-        }
-
-        return (
-          <TableCell key={columnId} className="min-w-[140px]">
-            {readOnly ? (
-              <span className="text-sm" title={nota || undefined}>
-                {committed || '—'}
-              </span>
-            ) : (
-              <Input
-                type="date"
-                value={ymd}
-                title={nota || 'Próximo seguimiento (Bogotá)'}
-                onChange={(e) => {
-                  const next = e.target.value
-                  setSeguimientoDraft((prev) => ({
-                    ...prev,
-                    [sp.id]: next,
-                  }))
-                  // Solo guarda si ya es un YYYY-MM-DD completo (picker nativo).
-                  if (next === '' || /^\d{4}-\d{2}-\d{2}$/.test(next)) {
-                    commitSeguimiento(next)
-                  }
-                }}
-                onBlur={(e) => {
-                  commitSeguimiento(e.target.value)
-                }}
-                className="h-7 w-[140px] text-xs"
-              />
-            )}
-          </TableCell>
-        )
-      }
-      case 'viaticos': {
-        const m = membresiaActual(sp)
-        return (
-          <TableCell key={columnId} className="min-w-[120px]">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                aria-label={`Requiere viáticos: ${sp.nombre}`}
-                checked={m.requiere_viaticos === true}
-                disabled={readOnly}
-                onCheckedChange={
-                  readOnly
-                    ? undefined
-                    : (checked) =>
-                        void guardarMembresia(sp, {
-                          requiere_viaticos: checked === true,
-                        })
-                }
-              />
-              {readOnly ? (
-                <Truncated value={m.viaticos_nota ?? ''} className="text-xs" />
-              ) : (
-                <div className="min-w-0 max-w-[100px]">
-                  <InlineText
-                    value={m.viaticos_nota ?? ''}
-                    placeholder="Nota"
-                    onSave={(nota) =>
-                      guardarMembresia(sp, {
-                        viaticos_nota: nota.trim() || null,
-                      })
-                    }
-                  />
-                </div>
-              )}
-            </div>
-          </TableCell>
-        )
-      }
-      case 'pista_espacio': {
-        const m = membresiaActual(sp)
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[140px] overflow-hidden text-muted-foreground"
-          >
-            {readOnly ? (
-              <Truncated value={m.pista_espacio ?? ''} />
-            ) : (
-              <div className="min-w-0 max-w-[140px]">
-                <InlineText
-                  value={m.pista_espacio ?? ''}
-                  onSave={(v) =>
-                    guardarMembresia(sp, {
-                      pista_espacio: v.trim() || null,
-                    })
-                  }
-                />
-              </div>
-            )}
-          </TableCell>
-        )
-      }
-      case 'notas_internas': {
-        const m = membresiaActual(sp)
-        const texto = m.notas_internas ?? ''
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[180px] overflow-hidden text-muted-foreground"
-          >
-            <button
-              type="button"
-              className="block min-w-0 max-w-[180px] truncate text-left text-sm hover:underline"
-              title={texto || 'Editar en perfil'}
-              onClick={() => abrirEditar(sp)}
-            >
-              {texto || '—'}
-            </button>
-          </TableCell>
-        )
-      }
-      case 'ultima_gestion': {
-        const u = ultimasGestiones.get(sp.id)
-        const label = u
-          ? `${timestampAYmdBogota(u.ocurrida_at) ?? '—'} · ${GESTION_TIPO_LABELS[u.tipo]}`
-          : ''
-        return (
-          <TableCell
-            key={columnId}
-            className="max-w-[160px] overflow-hidden text-muted-foreground"
-          >
-            <Truncated value={label} />
-          </TableCell>
-        )
-      }
-      case SPEAKERS_ACCIONES_ID:
-        return (
-          <TableCell key={columnId} className="text-right">
-            <div className="flex justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={
-                  readOnly
-                    ? `Ver perfil de ${sp.nombre}`
-                    : `Editar ${sp.nombre}`
-                }
-                onClick={() => abrirEditar(sp)}
-              >
-                {readOnly ? <Eye /> : <Pencil />}
-              </Button>
-              {readOnly ? (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Reportar sobre ${sp.nombre}`}
-                  title="Reportar al equipo de Agenda"
-                  onClick={() => setSpeakerAReportar(sp)}
-                >
-                  <Flag />
-                </Button>
-              ) : (
-                <>
-                  {puedeGestiones && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Registrar gestión de ${sp.nombre}`}
-                      title="Registrar gestión"
-                      onClick={() => setGestionSpeaker(sp)}
-                    >
-                      <NotebookPen />
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Quitar ${sp.nombre} del evento`}
-                    title="Quitar del evento (conserva seguimiento)"
-                    onClick={() => setSpeakerADesasociar(sp)}
-                  >
-                    <UserMinus />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Eliminar ${sp.nombre} del CRM global`}
-                    title="Eliminar del CRM global"
-                    onClick={() => setSpeakerAEliminar(sp)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </>
-              )}
-            </div>
-          </TableCell>
-        )
-      default:
-        return <TableCell key={columnId} />
-    }
-  }
-
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1500,6 +847,15 @@ export function SpeakersTable({
             onReorder={persistColumnOrder}
             onToggleHidden={toggleHiddenColumn}
           />
+          {refreshing && (
+            <span
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+              role="status"
+            >
+              <Loader2 className="size-3 animate-spin" />
+              Actualizando…
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {!readOnly && (
@@ -1558,6 +914,14 @@ export function SpeakersTable({
               active={chipSinGestiones}
               onClick={() => setChipSinGestiones((v) => !v)}
               label="Sin gestiones"
+              disabled={!ultimasGestionesListas}
+              title={
+                ultimasGestionesListas
+                  ? undefined
+                  : ultimasGestionesCargadas
+                    ? 'No se pudieron cargar las gestiones'
+                    : 'Cargando gestiones…'
+              }
             />
           )}
         </div>
@@ -1585,9 +949,15 @@ export function SpeakersTable({
           directorio o crea uno nuevo.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <Table>
-            <TableHeader>
+        <div
+          ref={scrollRef}
+          className="max-h-[70vh] overflow-auto rounded-lg border border-border"
+        >
+          <table
+            data-slot="table"
+            className="w-full caption-bottom text-sm"
+          >
+            <TableHeader className="sticky top-0 z-10 bg-background">
               <TableRow>{columnIds.map((id) => renderHead(id))}</TableRow>
             </TableHeader>
             <TableBody>
@@ -1613,14 +983,54 @@ export function SpeakersTable({
                 </TableRow>
               )}
 
+              {!loading && paddingTop > 0 && (
+                <tr aria-hidden>
+                  <td
+                    colSpan={columnIds.length}
+                    style={{ height: paddingTop, padding: 0 }}
+                  />
+                </tr>
+              )}
               {!loading &&
-                filtrados.map((sp) => (
-                  <TableRow key={sp.id}>
-                    {columnIds.map((id) => renderCell(id, sp))}
-                  </TableRow>
-                ))}
+                virtualItems.map((vi) => {
+                  const sp = filtrados[vi.index]
+                  if (!sp) return null
+                  return (
+                    <SpeakerTableRow
+                      key={sp.id}
+                      sp={sp}
+                      index={vi.index}
+                      measureRef={rowVirtualizer.measureElement}
+                      columnIds={columnIds}
+                      propiedadesPorId={propiedadesPorId}
+                      membresiaOv={membresiaOverrides[sp.id]}
+                      fieldOv={fieldOverrides[sp.id]}
+                      valores={valoresPorSpeaker[sp.id]}
+                      valorOv={valorOverrides[sp.id]}
+                      origen={origenLabel(sp.id)}
+                      ultimaGestion={ultimaGestionLabel(sp.id)}
+                      responsableOtroLocal={responsableOtroLocal.has(sp.id)}
+                      responsableOtroDraft={responsableOtroDraft[sp.id]}
+                      responsableOpciones={responsableOpciones}
+                      nombreUsuarioPorId={nombreUsuarioPorId}
+                      toolkitBaseUrl={toolkitBaseUrl}
+                      readOnly={readOnly}
+                      esAgenda={esAgenda}
+                      puedeGestiones={puedeGestiones}
+                      actionsRef={actionsRef}
+                    />
+                  )
+                })}
+              {!loading && paddingBottom > 0 && (
+                <tr aria-hidden>
+                  <td
+                    colSpan={columnIds.length}
+                    style={{ height: paddingBottom, padding: 0 }}
+                  />
+                </tr>
+              )}
             </TableBody>
-          </Table>
+          </table>
         </div>
       )}
 
@@ -1643,7 +1053,7 @@ export function SpeakersTable({
         />
       )}
 
-      {!readOnly && (
+      {!readOnly && asociarOpen && (
         <AsociarSpeakerDialog
           open={asociarOpen}
           onOpenChange={setAsociarOpen}
@@ -1653,7 +1063,7 @@ export function SpeakersTable({
         />
       )}
 
-      {!readOnly && (
+      {!readOnly && altaRapidaOpen && (
         <AltaRapidaProspectoDialog
           open={altaRapidaOpen}
           onOpenChange={setAltaRapidaOpen}
@@ -1665,7 +1075,7 @@ export function SpeakersTable({
         />
       )}
 
-      {esAgenda && !readOnly && (
+      {esAgenda && !readOnly && importOpen && (
         <ImportSpeakersDialog
           open={importOpen}
           onOpenChange={setImportOpen}
@@ -1697,25 +1107,28 @@ export function SpeakersTable({
         />
       )}
 
-      <SpeakerPerfilDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        mode={modo}
-        speaker={activo ? membresiaActual(activo) : null}
-        eventoId={eventoId}
-        onSaved={() => {
-          setMembresiaOverrides({})
-          refetch()
-          cargarUltimasGestiones()
-        }}
-        readOnly={readOnly}
-        asociarAlCrear
-        mostrarToolkit
-        gestionesModo="evento"
-        toolkitBaseUrl={toolkitBaseUrl}
-        propiedadesEvento={propiedades}
-        valoresDelSpeaker={activo ? valoresPorSpeaker[activo.id] : undefined}
-      />
+      {dialogOpen && (
+        <SpeakerPerfilDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          mode={modo}
+          speaker={activo ? membresiaActual(activo) : null}
+          eventoId={eventoId}
+          onSaved={() => {
+            if (activo) marcarOrigenPendiente(activo.id)
+            setMembresiaOverrides({})
+            refetch()
+            cargarUltimasGestiones()
+          }}
+          readOnly={readOnly}
+          asociarAlCrear
+          mostrarToolkit
+          gestionesModo="evento"
+          toolkitBaseUrl={toolkitBaseUrl}
+          propiedadesEvento={propiedades}
+          valoresDelSpeaker={activo ? valoresPorSpeaker[activo.id] : undefined}
+        />
+      )}
 
       {!readOnly && (
         <PropiedadEditarDialog
