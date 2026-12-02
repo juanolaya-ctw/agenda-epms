@@ -26,8 +26,17 @@ type DeferredSelectProps = {
   onValueChange: (value: string) => void
 }
 
+const ACTIVATION_KEYS = new Set([
+  'Enter',
+  ' ',
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+])
+
 /**
- * Trigger liviano; monta el Select de Radix solo al editar (click/focus).
+ * Trigger liviano; monta el Select de Radix solo al editar (clic o teclado).
  * Evita registrar miles de SelectItem en tablas grandes.
  */
 export function DeferredSelect({
@@ -44,6 +53,14 @@ export function DeferredSelect({
   const [editing, setEditing] = useState(false)
   const [open, setOpen] = useState(false)
   const openedOnce = useRef(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const pendingFocusRef = useRef(false)
+
+  const finishEditing = (returnFocus = true) => {
+    setOpen(false)
+    setEditing(false)
+    if (returnFocus) pendingFocusRef.current = true
+  }
 
   useEffect(() => {
     if (editing && !openedOnce.current) {
@@ -56,6 +73,13 @@ export function DeferredSelect({
     }
   }, [editing])
 
+  useEffect(() => {
+    if (!editing && pendingFocusRef.current) {
+      pendingFocusRef.current = false
+      triggerRef.current?.focus()
+    }
+  }, [editing])
+
   if (disabled) {
     return (
       <span className={cn('text-sm', className)}>{displayLabel || '—'}</span>
@@ -65,6 +89,7 @@ export function DeferredSelect({
   if (!editing) {
     return (
       <button
+        ref={triggerRef}
         type="button"
         className={cn(
           'flex h-8 w-full items-center justify-between gap-1 rounded-md border border-input bg-transparent px-2 text-left text-sm hover:bg-muted/50',
@@ -72,8 +97,13 @@ export function DeferredSelect({
           className,
         )}
         aria-label={ariaLabel}
+        aria-haspopup="listbox"
         onClick={() => setEditing(true)}
-        onFocus={() => setEditing(true)}
+        onKeyDown={(e) => {
+          if (!ACTIVATION_KEYS.has(e.key)) return
+          e.preventDefault()
+          setEditing(true)
+        }}
       >
         <span className="min-w-0 truncate">
           {displayLabel || placeholder}
@@ -89,11 +119,11 @@ export function DeferredSelect({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (!next) setEditing(false)
+        if (!next) finishEditing(true)
       }}
       onValueChange={(v) => {
         onValueChange(v)
-        setEditing(false)
+        finishEditing(true)
       }}
     >
       <SelectTrigger

@@ -118,6 +118,7 @@ export async function listarUltimasGestionesEvento(
       .eq('evento_id', eventoId)
       .order('ocurrida_at', { ascending: false })
       .order('created_at', { ascending: false })
+      .order('id')
       .range(from, to),
   )
   return ultimaGestionPorSpeaker(data)

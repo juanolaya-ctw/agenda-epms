@@ -345,6 +345,7 @@ async function loadPropiedadesYValores(eventoId: string): Promise<{
           .from('valores_propiedades')
           .select('speaker_id, propiedad_id, valor')
           .in('propiedad_id', propIds)
+          .order('id')
           .range(from, to),
       )
       for (const r of rows) {
@@ -531,6 +532,7 @@ async function loadSpeakersGlobal(): Promise<LoadResult> {
         .from('speakers')
         .select(SPEAKERS_GLOBAL_SELECT)
         .order('nombre')
+        .order('id')
         .range(from, to),
     )
   } catch (err) {

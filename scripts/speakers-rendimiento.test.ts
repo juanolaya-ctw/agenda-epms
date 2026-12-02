@@ -291,6 +291,53 @@ describe('destinoWorkspace', () => {
   })
 })
 
+describe('DeferredSelect / DeferredDateInput — foco', () => {
+  it('DeferredSelect no abre con onFocus; sí con clic/teclado; devuelve foco al cerrar', () => {
+    const src = readFileSync('src/components/DeferredSelect.tsx', 'utf8')
+    assert.equal(/onFocus\s*=\s*\{/.test(src), false)
+    assert.ok(src.includes('onClick={() => setEditing(true)}'))
+    assert.ok(src.includes('ACTIVATION_KEYS'))
+    assert.ok(src.includes('triggerRef'))
+    assert.ok(src.includes('pendingFocusRef'))
+    assert.ok(src.includes('finishEditing'))
+  })
+
+  it('DeferredDateInput no abre con onFocus; Escape devuelve foco al disparador', () => {
+    const src = readFileSync('src/components/DeferredDateInput.tsx', 'utf8')
+    assert.equal(/onFocus\s*=\s*\{/.test(src), false)
+    assert.ok(src.includes('triggerRef'))
+    assert.ok(src.includes("e.key === 'Escape'"))
+    assert.ok(src.includes('pendingFocusRef.current = true'))
+  })
+})
+
+describe('orden estable en queries paginadas', () => {
+  it('useSpeakersData: valores_propiedades y CRM global con .order(id)', () => {
+    const src = readFileSync('src/hooks/useSpeakersData.ts', 'utf8')
+    const valoresBlock = src.slice(
+      src.indexOf("from('valores_propiedades')"),
+      src.indexOf('for (const r of rows)'),
+    )
+    assert.ok(valoresBlock.includes(".order('id')"))
+    const crmBlock = src.slice(
+      src.indexOf('async function loadSpeakersGlobal'),
+      src.indexOf('async function loadSpeakersGlobal') + 1200,
+    )
+    assert.ok(crmBlock.includes(".order('nombre')"))
+    assert.ok(crmBlock.includes(".order('id')"))
+  })
+
+  it('useGestionesData: listarUltimasGestionesEvento con .order(id)', () => {
+    const src = readFileSync('src/hooks/useGestionesData.ts', 'utf8')
+    const block = src.slice(
+      src.indexOf('async function listarUltimasGestionesEvento'),
+      src.indexOf('export async function registrarGestion'),
+    )
+    assert.ok(block.includes(".order('id')"))
+    assert.ok(block.includes('fetchAllPages'))
+  })
+})
+
 describe('forma — main y SpeakersTable', () => {
   it('main.tsx tiene /workspace/:id con redirección', () => {
     const src = readFileSync('src/main.tsx', 'utf8')
