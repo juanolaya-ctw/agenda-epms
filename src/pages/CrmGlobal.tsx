@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
   Download,
   FileSpreadsheet,
+  Loader2,
   Pencil,
   Trash2,
   UserPlus,
@@ -23,7 +25,6 @@ import {
 } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -52,12 +53,8 @@ import {
 import { EliminarSpeakerDialog } from '@/pages/workspace/agenda/speakers/EliminarSpeakerDialog'
 import { downloadSpeakersCsv } from '@/pages/workspace/agenda/speakers/exportSpeakersCsv'
 import { ImportSpeakersDialog } from '@/pages/workspace/agenda/speakers/ImportSpeakersDialog'
-import {
-  cargarInsumosProcedenciaListado,
-  contarColaRevisionesGlobal,
-  origenesFichaPorSpeaker,
-} from '@/hooks/useProcedenciaData'
-import type { OrigenFichaLabel } from '@/lib/procedencia'
+import { contarColaRevisionesGlobal } from '@/hooks/useProcedenciaData'
+import { useOrigenFichaListado } from '@/pages/workspace/agenda/speakers/useOrigenFichaListado'
 import { CrmRevisionesTally } from '@/pages/CrmRevisionesTally'
 import { SpeakerPerfilDialog } from '@/pages/workspace/agenda/speakers/SpeakerPerfilDialog'
 import { FuenteBadge, iniciales } from '@/pages/workspace/agenda/speakers/speakerUtils'
@@ -230,10 +227,8 @@ export function CrmGlobal() {
   const { workspace, workspaces } = useWorkspace()
   const esAgenda = usuario?.area === 'Agenda'
   const eventoId = workspace?.id ?? workspaces[0]?.id ?? ''
-  const { speakers, propiedades, loading, error, refetch } = useSpeakersData(
-    null,
-    { global: true },
-  )
+  const { speakers, propiedades, loading, refreshing, error, refetch } =
+    useSpeakersData(null, { global: true })
   const [busqueda, setBusqueda] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [modo, setModo] = useState<'create' | 'edit'>('create')
@@ -241,42 +236,29 @@ export function CrmGlobal() {
   const [speakerAEliminar, setSpeakerAEliminar] = useState<Speaker | null>(null)
   const [filtros, setFiltros] = useState<FiltroActivo[]>([])
   const [importOpen, setImportOpen] = useState(false)
-  const [origenFichaMap, setOrigenFichaMap] = useState<
-    Record<string, OrigenFichaLabel | null>
-  >({})
   const [colaRevisionesN, setColaRevisionesN] = useState(0)
 
+  // Las cargas secundarias arrancan después de la primera respuesta de
+  // speakers (el latch no vuelve a false en refetch).
+  const [secundariosListos, setSecundariosListos] = useState(false)
   useEffect(() => {
-    if (loading || speakers.length === 0) {
-      setOrigenFichaMap({})
-      return
-    }
-    let cancelled = false
-    void cargarInsumosProcedenciaListado(speakers.map((s) => s.id))
-      .then((insumos) => {
-        if (cancelled) return
-        setOrigenFichaMap(
-          origenesFichaPorSpeaker({
-            speakers,
-            cambios: insumos.cambios,
-            envios: insumos.envios,
-            modo: 'crm',
-          }),
-        )
-      })
-      .catch(() => {
-        if (!cancelled) setOrigenFichaMap({})
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [speakers, loading])
+    if (!loading) setSecundariosListos(true)
+  }, [loading])
+
+  const {
+    idsKey: speakerIdsKey,
+    origenFichaMap,
+    origenFichaListo,
+    origenLabel,
+    marcarOrigenPendiente,
+  } = useOrigenFichaListado(speakers, 'crm', secundariosListos)
 
   useEffect(() => {
     if (!esAgenda) {
       setColaRevisionesN(0)
       return
     }
+    if (!secundariosListos) return
     let cancelled = false
     void contarColaRevisionesGlobal()
       .then((n) => {
@@ -291,7 +273,7 @@ export function CrmGlobal() {
     return () => {
       cancelled = true
     }
-  }, [esAgenda, loading])
+  }, [esAgenda, secundariosListos, speakerIdsKey])
 
   const filterColumns: FiltroColumna[] = useMemo(
     () => [
@@ -339,6 +321,10 @@ export function CrmGlobal() {
 
   const filtrados = useMemo(() => {
     const term = busqueda.trim().toLowerCase()
+    // Mientras no carga el origen, el filtro «Origen de ficha» no excluye filas.
+    const filtrosActivos = origenFichaListo
+      ? filtros
+      : filtros.filter((f) => f.campo !== '_origen_ficha')
     return speakers.filter((sp) => {
       if (
         term &&
@@ -351,9 +337,32 @@ export function CrmGlobal() {
       return filaPasaFiltros((campo) => {
         if (campo === '_origen_ficha') return origenFichaMap[sp.id] ?? null
         return getValSpeaker(sp, campo, {})
-      }, filtros)
+      }, filtrosActivos)
     })
-  }, [speakers, busqueda, filtros, origenFichaMap])
+  }, [speakers, busqueda, filtros, origenFichaMap, origenFichaListo])
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const getItemKey = useCallback(
+    (index: number) => filtrados[index]?.id ?? index,
+    [filtrados],
+  )
+  const rowVirtualizer = useVirtualizer({
+    count: filtrados.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 48,
+    overscan: 10,
+    getItemKey,
+  })
+  const virtualItems = rowVirtualizer.getVirtualItems()
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0]!.start : 0
+  const paddingBottom =
+    virtualItems.length > 0
+      ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1]!.end
+      : 0
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [busqueda, filtros])
 
   function abrirCrear() {
     setModo('create')
@@ -416,6 +425,15 @@ export function CrmGlobal() {
                   Revisiones Tally ({colaRevisionesN})
                 </Button>
               )}
+              {refreshing && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                  role="status"
+                >
+                  <Loader2 className="size-3 animate-spin" />
+                  Actualizando…
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -457,9 +475,15 @@ export function CrmGlobal() {
               No hay speakers registrados aún.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <Table>
-                <TableHeader>
+            <div
+              ref={scrollRef}
+              className="max-h-[70vh] overflow-auto rounded-lg border border-border"
+            >
+              <table
+                data-slot="table"
+                className="w-full caption-bottom text-sm"
+              >
+                <TableHeader className="sticky top-0 z-10 bg-background">
                   <TableRow>
                     <TableHead className="w-12">Foto</TableHead>
                     <TableHead>Nombre</TableHead>
@@ -505,147 +529,176 @@ export function CrmGlobal() {
                       </TableRow>
                     )}
 
+                  {!loading && paddingTop > 0 && (
+                    <tr aria-hidden>
+                      <td
+                        colSpan={COLS}
+                        style={{ height: paddingTop, padding: 0 }}
+                      />
+                    </tr>
+                  )}
                   {!loading &&
-                    filtrados.map((sp) => (
-                      <TableRow key={sp.id}>
-                        <TableCell>
-                          <Avatar size="sm">
-                            {sp.foto_url && (
-                              <AvatarImage src={sp.foto_url} alt={sp.nombre} />
+                    virtualItems.map((vi) => {
+                      const sp = filtrados[vi.index]
+                      if (!sp) return null
+                      return (
+                        <TableRow
+                          key={sp.id}
+                          ref={rowVirtualizer.measureElement}
+                          data-index={vi.index}
+                        >
+                          <TableCell>
+                            <Avatar size="sm">
+                              {sp.foto_url && (
+                                <AvatarImage
+                                  src={sp.foto_url}
+                                  alt={sp.nombre}
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              )}
+                              <AvatarFallback>
+                                {iniciales(sp.nombre)}
+                              </AvatarFallback>
+                            </Avatar>
+                          </TableCell>
+                          <TableCell>
+                            <InlineText
+                              value={campoActual(sp, 'nombre')}
+                              placeholder="Sin nombre"
+                              displayClassName="font-semibold"
+                              onSave={(v) => guardarCampo(sp, 'nombre', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'cargo')}
+                              onSave={(v) => guardarCampo(sp, 'cargo', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'empresa')}
+                              onSave={(v) => guardarCampo(sp, 'empresa', v)}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <InlineText
+                              value={campoActual(sp, 'pais')}
+                              onSave={(v) => guardarCampo(sp, 'pais', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="max-w-[200px] text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'email')}
+                              validate={emailOpcional}
+                              onSave={(v) => guardarCampo(sp, 'email', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'telefono')}
+                              onSave={(v) => guardarCampo(sp, 'telefono', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="max-w-[160px] text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'linkedin_url')}
+                              displayClassName="truncate text-secondary"
+                              onSave={(v) =>
+                                guardarCampo(sp, 'linkedin_url', v)
+                              }
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'ciudad')}
+                              onSave={(v) => guardarCampo(sp, 'ciudad', v)}
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'tipo_documento')}
+                              onSave={(v) =>
+                                guardarCampo(sp, 'tipo_documento', v)
+                              }
+                            />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'numero_documento')}
+                              onSave={(v) =>
+                                guardarCampo(sp, 'numero_documento', v)
+                              }
+                            />
+                          </TableCell>
+                          <TableCell className="max-w-[200px] text-muted-foreground">
+                            <InlineText
+                              value={campoActual(sp, 'email_secundario')}
+                              validate={emailOpcional}
+                              onSave={(v) =>
+                                guardarCampo(sp, 'email_secundario', v)
+                              }
+                            />
+                          </TableCell>
+                          <TableCell>
+                            {sp.sesionesEnEvento > 0 ? (
+                              <Badge variant="secondary">
+                                {sp.sesionesEnEvento} sesión
+                                {sp.sesionesEnEvento === 1 ? '' : 'es'}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                Sin sesiones
+                              </span>
                             )}
-                            <AvatarFallback>
-                              {iniciales(sp.nombre)}
-                            </AvatarFallback>
-                          </Avatar>
-                        </TableCell>
-                        <TableCell>
-                          <InlineText
-                            value={campoActual(sp, 'nombre')}
-                            placeholder="Sin nombre"
-                            displayClassName="font-semibold"
-                            onSave={(v) => guardarCampo(sp, 'nombre', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'cargo')}
-                            onSave={(v) => guardarCampo(sp, 'cargo', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'empresa')}
-                            onSave={(v) => guardarCampo(sp, 'empresa', v)}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <InlineText
-                            value={campoActual(sp, 'pais')}
-                            onSave={(v) => guardarCampo(sp, 'pais', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="max-w-[200px] text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'email')}
-                            validate={emailOpcional}
-                            onSave={(v) => guardarCampo(sp, 'email', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'telefono')}
-                            onSave={(v) => guardarCampo(sp, 'telefono', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="max-w-[160px] text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'linkedin_url')}
-                            displayClassName="truncate text-secondary"
-                            onSave={(v) =>
-                              guardarCampo(sp, 'linkedin_url', v)
-                            }
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'ciudad')}
-                            onSave={(v) => guardarCampo(sp, 'ciudad', v)}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'tipo_documento')}
-                            onSave={(v) =>
-                              guardarCampo(sp, 'tipo_documento', v)
-                            }
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'numero_documento')}
-                            onSave={(v) =>
-                              guardarCampo(sp, 'numero_documento', v)
-                            }
-                          />
-                        </TableCell>
-                        <TableCell className="max-w-[200px] text-muted-foreground">
-                          <InlineText
-                            value={campoActual(sp, 'email_secundario')}
-                            validate={emailOpcional}
-                            onSave={(v) =>
-                              guardarCampo(sp, 'email_secundario', v)
-                            }
-                          />
-                        </TableCell>
-                        <TableCell>
-                          {sp.sesionesEnEvento > 0 ? (
-                            <Badge variant="secondary">
-                              {sp.sesionesEnEvento} sesión
-                              {sp.sesionesEnEvento === 1 ? '' : 'es'}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              Sin sesiones
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <FuenteBadge fuente={sp.fuente} />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {origenFichaMap[sp.id] ?? '—'}
-                        </TableCell>
-                        <TableCell>
-                          <EventosCell
-                            speaker={sp}
-                            workspaces={workspaces}
-                            onAsociado={refetch}
-                          />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Editar ${sp.nombre}`}
-                              onClick={() => abrirEditar(sp)}
-                            >
-                              <Pencil />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Eliminar ${sp.nombre}`}
-                              onClick={() => setSpeakerAEliminar(sp)}
-                            >
-                              <Trash2 />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                          </TableCell>
+                          <TableCell>
+                            <FuenteBadge fuente={sp.fuente} />
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {origenLabel(sp.id)}
+                          </TableCell>
+                          <TableCell>
+                            <EventosCell
+                              speaker={sp}
+                              workspaces={workspaces}
+                              onAsociado={refetch}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Editar ${sp.nombre}`}
+                                onClick={() => abrirEditar(sp)}
+                              >
+                                <Pencil />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Eliminar ${sp.nombre}`}
+                                onClick={() => setSpeakerAEliminar(sp)}
+                              >
+                                <Trash2 />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  {!loading && paddingBottom > 0 && (
+                    <tr aria-hidden>
+                      <td
+                        colSpan={COLS}
+                        style={{ height: paddingBottom, padding: 0 }}
+                      />
+                    </tr>
+                  )}
                 </TableBody>
-              </Table>
+              </table>
             </div>
           )}
 
@@ -661,24 +714,29 @@ export function CrmGlobal() {
         onDeleted={refetch}
       />
 
-      <SpeakerPerfilDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        mode={modo}
-        speaker={activo}
-        eventoId={eventoId}
-        onSaved={refetch}
-        mostrarToolkit={false}
-        gestionesModo="global"
-        onAbrirExistente={(existente) => {
-          setModo('edit')
-          setActivo(existente)
-          setDialogOpen(true)
-        }}
-        propiedadesEvento={propiedades}
-      />
+      {dialogOpen && (
+        <SpeakerPerfilDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          mode={modo}
+          speaker={activo}
+          eventoId={eventoId}
+          onSaved={() => {
+            if (activo) marcarOrigenPendiente(activo.id)
+            refetch()
+          }}
+          mostrarToolkit={false}
+          gestionesModo="global"
+          onAbrirExistente={(existente) => {
+            setModo('edit')
+            setActivo(existente)
+            setDialogOpen(true)
+          }}
+          propiedadesEvento={propiedades}
+        />
+      )}
 
-      {esAgenda && (
+      {esAgenda && importOpen && (
         <ImportSpeakersDialog
           open={importOpen}
           onOpenChange={setImportOpen}

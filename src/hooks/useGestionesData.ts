@@ -9,6 +9,7 @@ import {
 import { isGestionTipo, type GestionTipo } from '@/lib/gestionTipos'
 import { isUuid } from '@/lib/isUuid'
 import { supabase } from '@/lib/supabase'
+import { fetchAllPages } from '@/lib/supabasePaged'
 
 export type Gestion = {
   id: string
@@ -105,21 +106,22 @@ export async function listarUltimasGestionesEvento(
   eventoId: string,
 ): Promise<Map<string, UltimaGestionResumen>> {
   if (!isUuid(eventoId)) throw new Error('eventoId debe ser UUID')
-  const { data, error } = await supabase
-    .from('evento_speaker_gestiones')
-    .select('speaker_id, tipo, ocurrida_at, created_at')
-    .eq('evento_id', eventoId)
-    .order('ocurrida_at', { ascending: false })
-    .order('created_at', { ascending: false })
-  if (error) throw new Error(error.message)
-  return ultimaGestionPorSpeaker(
-    (data ?? []) as {
-      speaker_id: string
-      tipo: string
-      ocurrida_at: string
-      created_at: string
-    }[],
+  const data = await fetchAllPages<{
+    speaker_id: string
+    tipo: string
+    ocurrida_at: string
+    created_at: string
+  }>((from, to) =>
+    supabase
+      .from('evento_speaker_gestiones')
+      .select('speaker_id, tipo, ocurrida_at, created_at')
+      .eq('evento_id', eventoId)
+      .order('ocurrida_at', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(from, to),
   )
+  return ultimaGestionPorSpeaker(data)
 }
 
 export async function registrarGestion(

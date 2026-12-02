@@ -23,6 +23,7 @@ import {
   normalizeSpeakerEmail,
 } from '@/lib/speakerEmail'
 import { supabase } from '@/lib/supabase'
+import { fetchAllPages } from '@/lib/supabasePaged'
 
 export type Speaker = {
   id: string
@@ -101,13 +102,18 @@ export type SpeakersData = {
   valoresPorSpeaker: Record<string, Record<string, unknown>>
   /** Dominio del toolkit de este evento. Null en el CRM y si no está configurado. */
   toolkitBaseUrl: string | null
+  /** Primera carga sin datos (muestra skeleton). */
   loading: boolean
+  /** Refetch con datos previos visibles (sin skeleton). */
+  refreshing: boolean
   error: string | null
   refetch: () => void
   actualizarSpeaker: (
     id: string,
     datos: Partial<SpeakerEditable>,
   ) => Promise<void>
+  /** Parchea un speaker en memoria sin refetch (p. ej. tras cambiar estado). */
+  patchSpeakerLocal: (id: string, patch: Partial<Speaker>) => void
 }
 
 export type ParticipacionSesion = {
@@ -328,19 +334,31 @@ async function loadPropiedadesYValores(eventoId: string): Promise<{
 
   const valoresPorSpeaker: Record<string, Record<string, unknown>> = {}
   if (props.data.length > 0) {
-    const vpRes = await supabase
-      .from('valores_propiedades')
-      .select('speaker_id, propiedad_id, valor')
-      .in(
-        'propiedad_id',
-        props.data.map((p) => p.id),
+    const propIds = props.data.map((p) => p.id)
+    try {
+      const rows = await fetchAllPages<{
+        speaker_id: string | null
+        propiedad_id: string
+        valor: unknown
+      }>((from, to) =>
+        supabase
+          .from('valores_propiedades')
+          .select('speaker_id, propiedad_id, valor')
+          .in('propiedad_id', propIds)
+          .order('id')
+          .range(from, to),
       )
-    if (!vpRes.error) {
-      for (const r of vpRes.data ?? []) {
-        const sid = r.speaker_id as string | null
+      for (const r of rows) {
+        const sid = r.speaker_id
         if (!sid) continue
         if (!valoresPorSpeaker[sid]) valoresPorSpeaker[sid] = {}
-        valoresPorSpeaker[sid][r.propiedad_id as string] = r.valor
+        valoresPorSpeaker[sid][r.propiedad_id] = r.valor
+      }
+    } catch (err) {
+      return {
+        propiedades: props.data,
+        valoresPorSpeaker: {},
+        error: err instanceof Error ? err.message : String(err),
       }
     }
   }
@@ -507,14 +525,25 @@ async function loadSpeakersGlobal(): Promise<LoadResult> {
     valoresPorSpeaker: {},
     toolkitBaseUrl: null as string | null,
   }
-  const { data, error } = await supabase
-    .from('speakers')
-    .select(SPEAKERS_GLOBAL_SELECT)
-    .order('nombre')
+  let data: SpeakerGlobalRow[]
+  try {
+    data = await fetchAllPages<SpeakerGlobalRow>((from, to) =>
+      supabase
+        .from('speakers')
+        .select(SPEAKERS_GLOBAL_SELECT)
+        .order('nombre')
+        .order('id')
+        .range(from, to),
+    )
+  } catch (err) {
+    return {
+      speakers: [],
+      ...empty,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
 
-  if (error) return { speakers: [], ...empty, error: error.message }
-
-  const speakers: Speaker[] = ((data ?? []) as SpeakerGlobalRow[]).map((r) => {
+  const speakers: Speaker[] = data.map((r) => {
     const memb = Array.isArray(r.evento_speakers) ? r.evento_speakers : []
     const byId = new Map<string, string>()
     for (const rel of memb) {
@@ -1157,10 +1186,11 @@ type State = {
   valoresPorSpeaker: Record<string, Record<string, unknown>>
   toolkitBaseUrl: string | null
   loading: boolean
+  refreshing: boolean
   error: string | null
 }
 
-const EMPTY_STATE: Omit<State, 'loading'> = {
+const EMPTY_STATE: Omit<State, 'loading' | 'refreshing'> = {
   speakers: [],
   propiedades: [],
   valoresPorSpeaker: {},
@@ -1177,30 +1207,62 @@ export function useSpeakersData(
   const [state, setState] = useState<State>({
     ...EMPTY_STATE,
     loading: global || Boolean(eventoId),
+    refreshing: false,
   })
 
   const refetch = useCallback(() => setTick((v) => v + 1), [])
 
   useEffect(() => {
     if (!global && !eventoId) {
-      setState({ ...EMPTY_STATE, loading: false })
+      setState({ ...EMPTY_STATE, loading: false, refreshing: false })
       return
     }
     if (!global && !isUuid(eventoId)) {
       setState({
         ...EMPTY_STATE,
         loading: false,
+        refreshing: false,
         error: 'El workspace no tiene un id de evento válido (UUID).',
       })
       return
     }
     let cancelled = false
-    setState((prev) => ({ ...prev, loading: true, error: null }))
+    setState((prev) => {
+      const hasData = prev.speakers.length > 0
+      return {
+        ...prev,
+        loading: !hasData,
+        refreshing: hasData,
+        error: null,
+      }
+    })
+    if (import.meta.env.DEV) {
+      performance.mark('speakers-load-start')
+    }
     const loader = global
       ? loadSpeakersGlobal()
       : loadSpeakers(eventoId as string)
     loader.then((next) => {
-      if (!cancelled) setState({ ...next, loading: false })
+      if (cancelled) return
+      if (import.meta.env.DEV) {
+        performance.mark('speakers-received')
+        try {
+          performance.measure(
+            'speakers-fetch',
+            'speakers-load-start',
+            'speakers-received',
+          )
+          const m = performance.getEntriesByName('speakers-fetch').at(-1)
+          if (m) {
+            console.info(
+              `[speakers] fetch ${Math.round(m.duration)}ms · ${next.speakers.length} filas`,
+            )
+          }
+        } catch {
+          /* mark missing */
+        }
+      }
+      setState({ ...next, loading: false, refreshing: false })
     })
     return () => {
       cancelled = true
@@ -1215,5 +1277,19 @@ export function useSpeakersData(
     [],
   )
 
-  return { ...state, refetch, actualizarSpeaker: actualizar }
+  const patchSpeakerLocal = useCallback((id: string, patch: Partial<Speaker>) => {
+    setState((prev) => ({
+      ...prev,
+      speakers: prev.speakers.map((s) =>
+        s.id === id ? { ...s, ...patch } : s,
+      ),
+    }))
+  }, [])
+
+  return {
+    ...state,
+    refetch,
+    actualizarSpeaker: actualizar,
+    patchSpeakerLocal,
+  }
 }

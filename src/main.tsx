@@ -1,6 +1,13 @@
 import { lazy, StrictMode, Suspense, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from 'react-router-dom'
 import './index.css'
 import { AppLoader } from '@/components/AppLoader'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
@@ -9,7 +16,11 @@ import { Toaster } from '@/components/ui/sonner'
 import { LoginPage } from '@/pages/LoginPage'
 import { WorkspaceHome } from '@/pages/WorkspaceHome'
 import { NotFound } from '@/pages/NotFound'
-import type { Area } from '@/lib/workspaceRoutes'
+import {
+  destinoWorkspace,
+  withSearchAndHash,
+  type Area,
+} from '@/lib/workspaceRoutes'
 
 // Rutas cargadas bajo demanda: agenda es la vista primaria pero igual se
 // separa del bundle inicial; Sales/CS/CRM/Settings solo se descargan si el
@@ -104,7 +115,32 @@ function RouteFallback() {
 
 function RedirectToEventSettings() {
   const { id } = useParams()
-  return <Navigate to={`/workspace/${id}/settings`} replace />
+  const location = useLocation()
+  return (
+    <Navigate
+      to={withSearchAndHash(
+        `/workspace/${id}/settings`,
+        location.search,
+        location.hash,
+      )}
+      replace
+    />
+  )
+}
+
+function RedirectWorkspaceIndex() {
+  const { id } = useParams()
+  const { usuario, loading } = useAuth()
+  const location = useLocation()
+  if (loading) return <AppLoader />
+  if (!usuario) return <Navigate to="/login" replace />
+  const dest = destinoWorkspace(id, usuario)
+  return (
+    <Navigate
+      to={withSearchAndHash(dest, location.search, location.hash)}
+      replace
+    />
+  )
 }
 
 function ProtectedRoute({
@@ -158,6 +194,23 @@ createRoot(document.getElementById('root')!).render(
                 element={
                   <ProtectedRoute>
                     <CrmGlobal />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/workspace"
+                element={
+                  <ProtectedRoute>
+                    <Navigate to="/home" replace />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspace/:id"
+                element={
+                  <ProtectedRoute>
+                    <RedirectWorkspaceIndex />
                   </ProtectedRoute>
                 }
               />

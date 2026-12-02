@@ -4,15 +4,14 @@ import {
 } from '@/hooks/useActividadData'
 import { isUuid } from '@/lib/isUuid'
 import {
-  origenFicha,
-  resolverOrigenCampo,
+  origenesFichaPorSpeaker,
   type CambioProcedencia,
   type EnvioAceptadoProcedencia,
-  type OrigenCampoResult,
-  type OrigenFichaLabel,
-  CAMPOS_PROCEDENCIA,
 } from '@/lib/procedencia'
+
+export { origenesFichaPorSpeaker }
 import { supabase } from '@/lib/supabase'
+import { chunkIds } from '@/lib/supabasePaged'
 
 const ENVIO_COLS =
   'id, speaker_id, evento_id, estado, campos, respuestas, payload_raw, submitted_at, created_at, tally_form_id, razon, confianza'
@@ -109,19 +108,7 @@ export type InsumosListado = {
   envios: EnvioAceptadoProcedencia[]
 }
 
-/** RPC batch para columna Origen de ficha (sin N+1 / tope 1000). */
-export async function cargarInsumosProcedenciaListado(
-  speakerIds: string[],
-): Promise<InsumosListado> {
-  const ids = [...new Set(speakerIds.filter((id) => isUuid(id)))]
-  if (ids.length === 0) return { cambios: [], envios: [] }
-
-  const { data, error } = await supabase.schema('epms').rpc(
-    'insumos_procedencia_listado',
-    { p_speaker_ids: ids },
-  )
-  if (error) throw new Error('No se pudo cargar la procedencia del listado')
-
+function parseInsumosRpc(data: unknown): InsumosListado {
   const raw = (data ?? {}) as Record<string, unknown>
   const cambiosRaw = Array.isArray(raw.cambios) ? raw.cambios : []
   const enviosRaw = Array.isArray(raw.envios) ? raw.envios : []
@@ -168,39 +155,30 @@ export async function cargarInsumosProcedenciaListado(
   return { cambios, envios }
 }
 
-export function origenesFichaPorSpeaker(opts: {
-  speakers: Array<{
-    id: string
-    [k: string]: unknown
-  }>
-  cambios: CambioProcedencia[]
-  envios: EnvioAceptadoProcedencia[]
-  modo: 'evento' | 'crm'
-  /** speakerId → tally_envio_aceptado_id (solo evento) */
-  aceptadoPorSpeaker?: Record<string, string | null | undefined>
-  nombresEvento?: Map<string, string>
-}): Record<string, OrigenFichaLabel | null> {
-  const out: Record<string, OrigenFichaLabel | null> = {}
-  for (const sp of opts.speakers) {
-    const cambiosSp = opts.cambios.filter((c) => c.speaker_id === sp.id)
-    const enviosSp = opts.envios.filter((e) => e.speaker_id === sp.id)
-    const resultados: Array<OrigenCampoResult | null> = []
-    for (const campo of CAMPOS_PROCEDENCIA) {
-      resultados.push(
-        resolverOrigenCampo({
-          campo,
-          valorActual: sp[campo] as string | null,
-          cambios: cambiosSp,
-          enviosAceptados: enviosSp,
-          modo: opts.modo,
-          tallyEnvioAceptadoId: opts.aceptadoPorSpeaker?.[sp.id] ?? null,
-          nombresEvento: opts.nombresEvento,
-        }),
+/** RPC batch para columna Origen de ficha (sin N+1 / tope 1000). */
+export async function cargarInsumosProcedenciaListado(
+  speakerIds: string[],
+): Promise<InsumosListado> {
+  const ids = [...new Set(speakerIds.filter((id) => isUuid(id)))]
+  if (ids.length === 0) return { cambios: [], envios: [] }
+
+  // Lotes ~200 ids en paralelo (evita payloads enormes al RPC).
+  const batches = chunkIds(ids)
+  const parts = await Promise.all(
+    batches.map(async (batch) => {
+      const { data, error } = await supabase.schema('epms').rpc(
+        'insumos_procedencia_listado',
+        { p_speaker_ids: batch },
       )
-    }
-    out[sp.id] = origenFicha(resultados)
+      if (error) throw new Error('No se pudo cargar la procedencia del listado')
+      return parseInsumosRpc(data)
+    }),
+  )
+
+  return {
+    cambios: parts.flatMap((p) => p.cambios),
+    envios: parts.flatMap((p) => p.envios),
   }
-  return out
 }
 
 export async function contarColaRevisionesGlobal(): Promise<number> {
